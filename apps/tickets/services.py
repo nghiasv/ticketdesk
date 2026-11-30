@@ -1,6 +1,7 @@
 """Nghiệp vụ của ticket. View và API (tuần 6) gọi vào đây, không tự sửa ticket."""
 
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import User
 
@@ -13,6 +14,18 @@ class TicketClosedError(Exception):
 
 class InvalidAssigneeError(Exception):
     """Người được gán không phải nhân viên hỗ trợ đang hoạt động."""
+
+
+class TicketAlreadyClaimedError(Exception):
+    """Ticket đã có người nhận (HTTP 409)."""
+
+
+class InvalidTransitionError(Exception):
+    """Bước chuyển không hợp lệ"""
+
+
+class TransitionNotAllowedError(Exception):
+    """Bước chuyển hợp lệ nhưng người này không được làm"""
 
 
 @transaction.atomic
@@ -35,4 +48,70 @@ def assign_ticket(ticket_id: int, agent: User) -> Ticket:
         ticket.status = Ticket.Status.IN_PROGRESS
     # Chỉ UPDATE đúng các cột này, không ghi đè cột khác mà request khác vừa sửa
     ticket.save(update_fields=["assignee", "status", "updated_at"])
+    return ticket
+
+
+@transaction.atomic
+def claim_ticket(ticket_id: int, agent: User) -> Ticket:
+    """Nhân viên tự nhận ticket chưa có người xử lý (US07)."""
+    if agent.role != User.Role.AGENT or not agent.is_active:
+        raise InvalidAssigneeError(
+            "Chỉ nhân viên hỗ trợ đang hoạt động mới có thể nhận ticket"
+        )
+
+    ticket = Ticket.objects.select_for_update().get(pk=ticket_id)
+    if ticket.status == Ticket.Status.CLOSED:
+        raise TicketClosedError("Ticket đã đóng")
+    if ticket.assignee_id is not None:
+        raise TicketAlreadyClaimedError("Ticket đã có người nhận")
+
+    ticket.assignee = agent
+    ticket.status = Ticket.Status.IN_PROGRESS
+    ticket.save(update_fields=["assignee", "status", "updated_at"])
+    return ticket
+
+
+def _is_agent_in_charge(ticket: Ticket, user: User) -> bool:
+    return user.role == User.Role.AGENT and ticket.assignee_id == user.id
+
+
+def _is_owner(ticket: Ticket, user: User) -> bool:
+    return user.role == User.Role.CUSTOMER and ticket.created_by_id == user.id
+
+
+def _is_manager(ticket: Ticket, user: User) -> bool:
+    return user.role == User.Role.MANAGER
+
+
+ALLOWED_TRANSITIONS = {
+    (Ticket.Status.IN_PROGRESS, Ticket.Status.RESOLVED): [_is_agent_in_charge],
+    (Ticket.Status.RESOLVED, Ticket.Status.CLOSED): [_is_owner, _is_manager],
+    (Ticket.Status.RESOLVED, Ticket.Status.IN_PROGRESS): [_is_owner],
+}
+
+
+@transaction.atomic
+def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
+    """Chuyển trạng thái theo bảng 3.2 tài liệu yêu cầu (US08)."""
+    ticket = Ticket.objects.select_for_update().get(pk=ticket_id)
+    if ticket.status == Ticket.Status.CLOSED:
+        raise TicketClosedError("Ticket đã đóng")
+
+    checks = ALLOWED_TRANSITIONS.get((ticket.status, new_status))
+    if checks is None:
+        raise InvalidTransitionError(
+            f"Không thể chuyển từ {ticket.get_status_display()} "
+            f"sang {Ticket.Status(new_status).label}"
+        )
+    if not any(check(ticket, user) for check in checks):
+        raise TransitionNotAllowedError("Bạn không có quyền thực hiện bước chuyển này")
+
+    ticket.status = new_status
+    if new_status == Ticket.Status.RESOLVED:
+        # Ghi thời điểm xử lý xong (US08 kịch bản 1)
+        ticket.resolved_at = timezone.now()
+    elif new_status == Ticket.Status.IN_PROGRESS:
+        # Mở lại: bắt buộc xoá, không sẽ vi phạm CheckConstraint ticket_resolved_at_only_when_done
+        ticket.resolved_at = None
+    ticket.save(update_fields=["status", "resolved_at", "updated_at"])
     return ticket

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 
-from .models import Category, Ticket
+from .models import Category, Comment, Ticket
 
 
 @admin.register(Ticket)
@@ -36,7 +36,8 @@ class TicketAdmin(admin.ModelAdmin):
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ["name", "ticket_count"]
+    list_display = ["name", "is_active", "ticket_count"]
+    list_filter = ["is_active"]
     search_fields = ["name"]
 
     def get_queryset(self, request):
@@ -46,3 +47,13 @@ class CategoryAdmin(admin.ModelAdmin):
     @admin.display(description="Số ticket", ordering="_ticket_count")
     def ticket_count(self, obj):
         return obj._ticket_count
+
+
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ["id", "ticket", "author", "is_internal", "created_at"]
+    # ticket và author hiện bằng __str__, thiếu dòng này mỗi dòng thêm 2 query (N+1)
+    list_select_related = ["ticket", "author"]
+    list_filter = ["is_internal"]
+    search_fields = ["content", "ticket__title"]
+    raw_id_fields = ["ticket"]
