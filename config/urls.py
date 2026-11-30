@@ -19,12 +19,31 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import RedirectView
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+from apps.tickets.api.views import CategoryViewSet, TicketViewset
+
+router = DefaultRouter()
+router.register("tickets", TicketViewset, basename="ticket")
+router.register("categories", CategoryViewSet, basename="category")
 
 urlpatterns = [
     path("", RedirectView.as_view(pattern_name="tickets:list")),
     path("admin/", admin.site.urls),
     path("tickets/", include("apps.tickets.urls")),
     path("accounts/", include("django.contrib.auth.urls")),
+    # REST API
+    path("api/", include(router.urls)),
+    path("api/auth/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
+    path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path(
+        "api/docs/",
+        SpectacularSwaggerView.as_view(url_name="schema"),
+        name="swagger-ui",
+    ),
 ]
 
 if settings.DEBUG and "debug_toolbar" in settings.INSTALLED_APPS:

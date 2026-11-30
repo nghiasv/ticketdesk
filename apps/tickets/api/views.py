@@ -1,0 +1,168 @@
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from apps.accounts.models import User
+from apps.tickets.models import Category, Ticket
+from apps.tickets.services import (
+    InvalidAssigneeError,
+    InvalidTransitionError,
+    TicketAlreadyClaimedError,
+    TicketClosedError,
+    TransitionNotAllowedError,
+    assign_ticket,
+    claim_ticket,
+    transition_ticket,
+)
+
+from .filters import TicketFilter
+from .permissions import IsAgent, IsManager, IsStaffOrOwnerReadOnly
+from .serializers import (
+    CategorySerializer,
+    CommentSerializer,
+    TicketSerializer,
+    TransitionSerializer,
+)
+
+
+class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
+    """Danh mục đang dùng, để client hiển thị lựa chọn khi tạo ticket."""
+
+    queryset = Category.objects.filter(is_active=True)
+    serializer_class = CategorySerializer
+    permission_classes = [IsAuthenticated]
+    # Danh sách ngắn, dùng cho dropdown: trả hết một lần, không phân trang
+    pagination_class = None
+
+
+class TicketViewset(viewsets.ModelViewSet):
+    serializer_class = TicketSerializer
+    permission_classes = [IsAuthenticated, IsStaffOrOwnerReadOnly]
+    # Spec chỉ có GET và POST (tạo + các action); không cho PUT/PATCH/DELETE.
+    # Đổi status/assignee phải đi qua assign, claim, transition.
+    http_method_names = ["get", "post", "head", "options"]
+    filterset_class = TicketFilter
+    search_fields = ["title", "description"]
+    ordering_fields = ["created_at", "priority"]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Ticket.objects.none()
+
+        user = self.request.user
+        qs = Ticket.objects.select_related("created_by", "assignee", "category")
+        if user.role == User.Role.MANAGER:
+            return qs
+        if user.role == User.Role.CUSTOMER:
+            return qs.filter(created_by=self.request.user)
+        if user.role == User.Role.AGENT:
+            return qs.filter(Q(assignee=user) | Q(assignee__isnull=True))
+        return qs.none()
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    @action(
+        detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsManager]
+    )
+    def assign(self, request, pk=None):
+        ticket = self.get_object()
+        agent = get_object_or_404(
+            User,
+            pk=request.data.get("assignee"),
+            role=User.Role.AGENT,
+        )
+        try:
+            ticket = assign_ticket(ticket.pk, agent)
+        except TicketClosedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "ticket_closed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except InvalidAssigneeError as exc:
+            return Response(
+                {"detail": str(exc), "code": "invalid_assignee"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(self.get_serializer(ticket).data)
+
+    @action(
+        detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsAgent]
+    )
+    def claim(self, request, pk=None):
+        ticket = self.get_object()
+        try:
+            ticket = claim_ticket(ticket.pk, request.user)
+        except TicketAlreadyClaimedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "ticket_already_claimed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except TicketClosedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "ticket_closed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(self.get_serializer(ticket).data)
+
+    @extend_schema(request=TransitionSerializer, responses=TicketSerializer)
+    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
+    def transition(self, request, pk=None):
+        ticket = self.get_object()
+        body = TransitionSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            ticket = transition_ticket(
+                ticket.pk, request.user, body.validated_data["status"]
+            )
+        except TicketClosedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "ticket_closed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except InvalidTransitionError as exc:
+            return Response(
+                {"detail": str(exc), "code": "invalid_transition"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except TransitionNotAllowedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "transition_not_allowed"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(self.get_serializer(ticket).data)
+
+    @extend_schema(methods=["GET"], responses=CommentSerializer(many=True))
+    @extend_schema(
+        methods=["POST"], request=CommentSerializer, responses={201: CommentSerializer}
+    )
+    @action(detail=True, methods=["get", "post"], permission_classes=[IsAuthenticated])
+    def comments(self, request, pk=None):
+        # get_object() đi qua get_queryset đã lọc theo vai trò: không xem được
+        # ticket thì cũng không xem/thêm được bình luận của nó (404, chống IDOR)
+        ticket = self.get_object()
+        is_customer = request.user.role == User.Role.CUSTOMER
+
+        if request.method == "GET":
+            qs = ticket.comments.select_related("author")
+            if is_customer:
+                qs = qs.filter(is_internal=False)
+            page = self.paginate_queryset(qs)
+            return self.get_paginated_response(CommentSerializer(page, many=True).data)
+
+        serializer = CommentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if is_customer and serializer.validated_data.get("is_internal"):
+            return Response(
+                {
+                    "detail": "Chỉ nhân viên và quản lý được tạo ghi chú nội bộ",
+                    "code": "internal_comment_forbidden",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        serializer.save(ticket=ticket, author=request.user)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
