@@ -2,7 +2,7 @@ import random
 from datetime import timedelta
 
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
@@ -20,8 +20,32 @@ TITLES = [
     "Yêu cầu cấp quyền truy cập",
     "Email không gửi được",
 ]
-# Mật khẩu chung cho nhân viên do seed tạo, chỉ dùng ở môi trường dev
-SEED_AGENT_PASSWORD = "ticketdesk123"
+# Mật khẩu chung cho tài khoản do seed tạo, chỉ dùng ở môi trường dev
+SEED_PASSWORD = "ticketdesk123"
+
+# Trọng số trạng thái theo tuổi ticket: (tuổi tối đa tính bằng ngày, {trạng thái: trọng số}).
+# Ticket mới tạo phần lớn còn Mới/Đang xử lý; ticket cũ hầu hết đã đóng,
+# chỉ sót lại rất ít ticket tồn đọng — giống một hệ thống helpdesk đang vận hành.
+STATUS_WEIGHTS_BY_AGE = [
+    (1, {"new": 45, "in_progress": 35, "resolved": 15, "closed": 5}),
+    (7, {"new": 8, "in_progress": 27, "resolved": 30, "closed": 35}),
+    (None, {"new": 1, "in_progress": 3, "resolved": 6, "closed": 90}),
+]
+# Phần lớn yêu cầu ở mức Trung bình, ít yêu cầu khẩn cấp
+PRIORITY_WEIGHTS = {
+    Ticket.Priority.LOW: 30,
+    Ticket.Priority.MEDIUM: 50,
+    Ticket.Priority.HIGH: 20,
+}
+# Tỉ lệ ticket đã xử lý xong trong hạn SLA
+ON_TIME_RATE = 0.85
+
+
+def pick_status(rng, age_days):
+    for max_age, weights in STATUS_WEIGHTS_BY_AGE:
+        if max_age is None or age_days < max_age:
+            return rng.choices(list(weights), weights=list(weights.values()))[0]
+    raise AssertionError("STATUS_WEIGHTS_BY_AGE phải kết thúc bằng mức None")
 
 
 class Command(BaseCommand):
@@ -41,6 +65,12 @@ class Command(BaseCommand):
             help="Số nhân viên hỗ trợ tối thiểu (tạo thêm nhanvien01, nhanvien02... nếu thiếu)",
         )
         parser.add_argument(
+            "--customers",
+            type=int,
+            default=20,
+            help="Số khách hàng tối thiểu (tạo thêm khach01, khach02... nếu thiếu)",
+        )
+        parser.add_argument(
             "--days",
             type=int,
             default=90,
@@ -54,15 +84,16 @@ class Command(BaseCommand):
         )
 
     @transaction.atomic
-    def handle(self, *args, count, clear, agents, days, seed, **options):
+    def handle(self, *args, count, clear, agents, customers, days, seed, **options):
         rng = random.Random(seed)
 
-        customers = list(User.objects.filter(role=User.Role.CUSTOMER))
-        if not customers:
-            raise CommandError(
-                "Cần ít nhất 1 user vai trò khách hàng (chạy loaddata demo trước)"
-            )
-        agent_users = self.ensure_agents(agents)
+        # Đủ nhiều khách để mỗi người có vài trăm ticket, giống dữ liệu thật hơn
+        customer_users = self.ensure_users(
+            User.Role.CUSTOMER, "khach", "Khách hàng", customers
+        )
+        agent_users = self.ensure_users(
+            User.Role.AGENT, "nhanvien", "Nhân viên", agents
+        )
 
         if clear:
             deleted, _ = Ticket.objects.filter(title__startswith="[seed]").delete()
@@ -76,18 +107,24 @@ class Command(BaseCommand):
         tickets = []
         created_dates = []
         for i in range(1, count + 1):
-            status = rng.choice(Ticket.Status.values)
-            priority = rng.choice(Ticket.Priority.values)
-            created_at = now - timedelta(seconds=rng.randint(0, days * 24 * 3600))
+            age = timedelta(seconds=rng.randint(0, days * 24 * 3600))
+            created_at = now - age
             created_dates.append(created_at)
+            status = pick_status(rng, age.total_seconds() / 86400)
+            priority = rng.choices(
+                list(PRIORITY_WEIGHTS), weights=list(PRIORITY_WEIGHTS.values())
+            )[0]
             sla = timedelta(hours=Ticket.SLA_HOURS[priority])
 
             resolved_at = None
             if status in Ticket.DONE_STATUSES:
-                # Xử lý xong sau 30 phút tới 5 ngày, không vượt quá hiện tại
-                resolved_at = min(
-                    created_at + timedelta(minutes=rng.randint(30, 5 * 24 * 60)), now
-                )
+                # Thời gian xử lý tính theo SLA: ~85% xong trong hạn (10%–100% SLA),
+                # số còn lại trễ 1–3 lần SLA. Không vượt quá thời điểm hiện tại.
+                if rng.random() < ON_TIME_RATE:
+                    took = sla * rng.uniform(0.1, 1.0)
+                else:
+                    took = sla * rng.uniform(1.0, 3.0)
+                resolved_at = min(created_at + took, now)
                 breached = resolved_at > created_at + sla
             else:
                 breached = now > created_at + sla
@@ -99,7 +136,7 @@ class Command(BaseCommand):
                     status=status,
                     priority=priority,
                     category=rng.choice(categories),
-                    created_by=rng.choice(customers),
+                    created_by=rng.choice(customer_users),
                     # Ticket Mới chưa có người xử lý; các trạng thái khác đã được giao
                     assignee=rng.choice(agent_users)
                     if status != Ticket.Status.NEW
@@ -120,28 +157,34 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Đã tạo {count} ticket, rải trong {days} ngày, {len(agent_users)} nhân viên"
+                f"Đã tạo {count} ticket, rải trong {days} ngày, "
+                f"{len(customer_users)} khách hàng, {len(agent_users)} nhân viên"
             )
         )
 
-    def ensure_agents(self, minimum):
-        agent_users = list(User.objects.filter(role=User.Role.AGENT).order_by("id"))
-        password = make_password(SEED_AGENT_PASSWORD)
+    def ensure_users(self, role, prefix, label, minimum):
+        """Lấy user theo vai trò; thiếu thì tạo thêm <prefix>01, <prefix>02..."""
+        users = list(User.objects.filter(role=role).order_by("id"))
+        password = make_password(SEED_PASSWORD)
         n = 1
-        while len(agent_users) < minimum:
-            username = f"nhanvien{n:02d}"
+        created_count = 0
+        while len(users) < minimum:
+            username = f"{prefix}{n:02d}"
             user, created = User.objects.get_or_create(
                 username=username,
                 defaults={
-                    "role": User.Role.AGENT,
+                    "role": role,
                     "password": password,
-                    "first_name": f"Nhân viên {n:02d}",
+                    "first_name": f"{label} {n:02d}",
                 },
             )
             if created:
-                agent_users.append(user)
-                self.stdout.write(
-                    f"Tạo nhân viên {username} (mật khẩu {SEED_AGENT_PASSWORD})"
-                )
+                users.append(user)
+                created_count += 1
             n += 1
-        return agent_users
+        if created_count:
+            self.stdout.write(
+                f"Tạo thêm {created_count} {label.lower()} "
+                f"({prefix}01..., mật khẩu {SEED_PASSWORD})"
+            )
+        return users
