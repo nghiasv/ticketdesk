@@ -7,6 +7,11 @@ from django.db.models.functions import Cast, Concat
 
 class Category(models.Model):
     name = models.CharField(max_length=100, unique=True)
+    # Ẩn danh mục không dùng nữa thay vì xoá (ticket cũ vẫn trỏ tới, FK là PROTECT)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
 
     def __str__(self) -> str:
         return self.name
@@ -99,3 +104,37 @@ class Ticket(models.Model):
     @property
     def sla_deadline(self):
         return self.created_at + timedelta(hours=self.SLA_HOURS[self.priority])
+
+
+class Comment(models.Model):
+    """Bình luận trong ticket (US09). Không có ticket thì không có bình luận."""
+
+    ticket = models.ForeignKey(
+        Ticket, on_delete=models.CASCADE, related_name="comments"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="comments",
+    )
+    content = models.TextField("Nội dung")
+    # Ghi chú nội bộ giữa nhân viên/quản lý, khách hàng không được thấy
+    is_internal = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            # Lấy bình luận của một ticket theo thứ tự thời gian
+            models.Index(
+                fields=["ticket", "created_at"], name="comment_ticket_created_idx"
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(content=""), name="comment_content_not_empty"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Bình luận #{self.pk} của {self.ticket_id}"
