@@ -1,11 +1,23 @@
 """Nghiệp vụ của ticket. View và API (tuần 6) gọi vào đây, không tự sửa ticket."""
 
+from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 
 from apps.accounts.models import User
 
 from .models import Ticket
+from .tasks import send_ticket_email
+
+STATS_KEY = "dashboard:stats"
+STATS_TIMEOUT = 300  # 5 phút; dữ liệu thay đổi thì xoá cache ngay (signals.py)
+
+
+def queue_ticket_email(ticket_id: int, kind: str) -> None:
+    # Gửi sau khi commit: nếu transaction bị rollback thì không gửi email,
+    # và worker chắc chắn đọc được dữ liệu mới. Người dùng không phải chờ gửi mail.
+    transaction.on_commit(lambda: send_ticket_email.delay(ticket_id, kind))
 
 
 class TicketClosedError(Exception):
@@ -43,11 +55,14 @@ def assign_ticket(ticket_id: int, agent: User) -> Ticket:
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng")
 
+    previous_assignee_id = ticket.assignee_id
     ticket.assignee = agent
     if ticket.status == Ticket.Status.NEW:
         ticket.status = Ticket.Status.IN_PROGRESS
     # Chỉ UPDATE đúng các cột này, không ghi đè cột khác mà request khác vừa sửa
     ticket.save(update_fields=["assignee", "status", "updated_at"])
+    if previous_assignee_id != agent.pk:
+        queue_ticket_email(ticket.pk, "assigned")  # US12 kịch bản 2
     return ticket
 
 
@@ -110,8 +125,81 @@ def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
     if new_status == Ticket.Status.RESOLVED:
         # Ghi thời điểm xử lý xong (US08 kịch bản 1)
         ticket.resolved_at = timezone.now()
+        # Chốt cờ quá hạn ngay lúc xử lý xong (US14 kịch bản 3), không chờ job 15 phút
+        ticket.is_sla_breached = (
+            ticket.is_sla_breached or ticket.resolved_at > ticket.sla_deadline
+        )
     elif new_status == Ticket.Status.IN_PROGRESS:
         # Mở lại: bắt buộc xoá, không sẽ vi phạm CheckConstraint ticket_resolved_at_only_when_done
         ticket.resolved_at = None
-    ticket.save(update_fields=["status", "resolved_at", "updated_at"])
+    ticket.save(
+        update_fields=["status", "resolved_at", "is_sla_breached", "updated_at"]
+    )
+    if new_status == Ticket.Status.RESOLVED:
+        queue_ticket_email(ticket.pk, "resolved")  # US12 kịch bản 3
     return ticket
+
+
+# ------------------------------------------------------------------ Thống kê có cache
+def compute_stats() -> dict:
+    """Số liệu trang thống kê. Chỉ trả kiểu dữ liệu đơn giản (dict, list, số)
+    để lưu được vào Redis, không lưu đối tượng model."""
+    by_status = (
+        Ticket.objects.values("status").annotate(total=Count("id")).order_by("status")
+    )
+    totals = Ticket.objects.aggregate(
+        total=Count("id"),
+        unassigned=Count("id", filter=Q(assignee__isnull=True)),
+        breached=Count("id", filter=Q(is_sla_breached=True)),
+    )
+
+    # 3 ticket chưa đóng mới nhất của mỗi nhân viên: Prefetch có cắt [:3] được Django
+    # dịch thành ROW_NUMBER() OVER (PARTITION BY assignee_id), chỉ 1 query (tuần 5)
+    recent_open = Prefetch(
+        "assigned_tickets",
+        queryset=Ticket.objects.exclude(status=Ticket.Status.CLOSED).order_by(
+            "-created_at"
+        )[:3],
+        to_attr="recent_open",
+    )
+    agents = (
+        User.objects.filter(role=User.Role.AGENT)
+        .annotate(
+            total=Count("assigned_tickets"),
+            open_count=Count(
+                "assigned_tickets",
+                filter=~Q(assigned_tickets__status=Ticket.Status.CLOSED),
+            ),
+        )
+        .prefetch_related(recent_open)
+        .order_by("-open_count")
+    )
+
+    return {
+        **totals,
+        "status_rows": [
+            (row["status"], Ticket.Status(row["status"]).label, row["total"])
+            for row in by_status
+        ],
+        "agents": [
+            {
+                "name": agent.get_full_name() or agent.username,
+                "total": agent.total,
+                "open_count": agent.open_count,
+                "recent_open": [
+                    {"pk": t.pk, "code": t.code, "title": t.title}
+                    for t in agent.recent_open
+                ],
+            }
+            for agent in agents
+        ],
+        "computed_at": timezone.now(),
+    }
+
+
+def dashboard_stats() -> dict:
+    return cache.get_or_set(STATS_KEY, compute_stats, timeout=STATS_TIMEOUT)
+
+
+def invalidate_stats() -> None:
+    cache.delete(STATS_KEY)
