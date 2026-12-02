@@ -23,3 +23,8 @@ db.sqlite3
 .claude/
 .vscode/
 *.pdf
+
+#test
+.coverage
+htmlcov/
+.pytest_cache/
