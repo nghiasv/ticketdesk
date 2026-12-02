@@ -1,5 +1,4 @@
 from django.db.models import Q
-from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -22,6 +21,7 @@ from apps.tickets.services import (
 from .filters import TicketFilter
 from .permissions import IsAgent, IsManager, IsStaffOrOwnerReadOnly
 from .serializers import (
+    AssignSerializer,
     CategorySerializer,
     CommentSerializer,
     TicketSerializer,
@@ -66,18 +66,16 @@ class TicketViewset(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    @extend_schema(request=AssignSerializer, responses=TicketSerializer)
     @action(
         detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsManager]
     )
     def assign(self, request, pk=None):
         ticket = self.get_object()
-        agent = get_object_or_404(
-            User,
-            pk=request.data.get("assignee"),
-            role=User.Role.AGENT,
-        )
+        body = AssignSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
         try:
-            ticket = assign_ticket(ticket.pk, agent)
+            ticket = assign_ticket(ticket.pk, body.validated_data["assignee"])
         except TicketClosedError as exc:
             return Response(
                 {"detail": str(exc), "code": "ticket_closed"},
@@ -90,6 +88,7 @@ class TicketViewset(viewsets.ModelViewSet):
             )
         return Response(self.get_serializer(ticket).data)
 
+    @extend_schema(request=None, responses=TicketSerializer)
     @action(
         detail=True, methods=["post"], permission_classes=[IsAuthenticated, IsAgent]
     )
