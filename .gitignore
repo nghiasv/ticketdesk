@@ -28,3 +28,6 @@ db.sqlite3
 .coverage
 htmlcov/
 .pytest_cache/
+
+# Celery Beat lưu lịch chạy cục bộ
+celerybeat-schedule*

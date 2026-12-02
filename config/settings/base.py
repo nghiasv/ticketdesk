@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -89,3 +90,31 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LOGIN_REDIRECT_URL = "tickets:list"
 LOGOUT_REDIRECT_URL = "login"
+
+# Địa chỉ gốc để ghép link trong email (task chạy ngoài request nên không có request.host)
+SITE_URL = env("SITE_URL")
+
+# ---------------------------------------------------------------- Celery (tuần 8)
+# Redis db 0 làm hàng đợi, db 1 làm cache: tách ra để xoá cache không mất task.
+CELERY_BROKER_URL = env("CELERY_BROKER_URL")
+CELERY_TASK_TIME_LIMIT = 60
+CELERY_BEAT_SCHEDULE = {
+    # US14 / ADR-002: cập nhật cờ quá hạn SLA mỗi 15 phút
+    "cap-nhat-qua-han-sla": {
+        "task": "apps.tickets.tasks.update_sla_breaches",
+        "schedule": crontab(minute="*/15"),
+    },
+}
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": env("REDIS_CACHE_URL"),
+    }
+}
+
+# ---------------------------------------------------------------- Email
+# Django 6.1 dùng MAILERS thay cho EMAIL_BACKEND/EMAIL_HOST (đã deprecated).
+# Mặc định in email ra console; dev.py chuyển sang Mailpit, test tự dùng locmem.
+DEFAULT_FROM_EMAIL = "TicketDesk <no-reply@ticketdesk.local>"
+MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
