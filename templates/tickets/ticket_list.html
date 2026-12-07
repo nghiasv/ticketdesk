@@ -6,9 +6,15 @@
   <div class="page-header">
     <div>
       <h1>Xin chào, {{ user.get_full_name|default:user.username }}</h1>
-      <p class="subtitle">Theo dõi các yêu cầu hỗ trợ của bạn tại đây.</p>
+      <p class="subtitle">
+        {% if user.role == "customer" %}Theo dõi các yêu cầu hỗ trợ của bạn tại đây.
+        {% elif user.role == "agent" %}Ticket bạn đang phụ trách và ticket chưa có người nhận.
+        {% else %}Toàn bộ ticket trong hệ thống.{% endif %}
+      </p>
     </div>
-    <a class="btn btn-primary" href="{% url 'tickets:create' %}">+ Tạo ticket</a>
+    {% if user.role == "customer" %}
+      <a class="btn btn-primary" href="{% url 'tickets:create' %}">+ Tạo ticket</a>
+    {% endif %}
   </div>
 
   <div class="stats">
@@ -30,56 +36,74 @@
     </div>
   </div>
 
-  {% if ticket_list %}
-    <div class="section-title">
-      <h2>Ticket gần đây</h2>
-      <span class="muted">{{ page_obj.paginator.count }} ticket</span>
-    </div>
+  {# Bộ lọc: gõ hoặc đổi lựa chọn là HTMX gửi GET, server trả về phần kết quả và thay vào #results. #}
+  {# Không có JS thì nút "Lọc" vẫn gửi form bình thường. #}
+  <form id="filter-form" class="filter-bar" method="get" action="{% url 'tickets:list' %}"
+        hx-get="{% url 'tickets:list' %}"
+        hx-trigger="input changed delay:300ms from:input[name=q], change from:select, submit"
+        hx-target="#results"
+        hx-push-url="true"
+        hx-indicator="#results">
+    <label class="sr-only" for="q">Tìm ticket</label>
+    <input id="q" class="search-input" type="search" name="q" value="{{ current.q }}"
+           placeholder="Tìm theo tiêu đề, mô tả hoặc mã TD-..." autocomplete="off">
 
-    <ul class="ticket-list">
-      {% for ticket in ticket_list %}
-        <li class="ticket-item {% if ticket.priority == 3 %}prio-high{% elif ticket.priority == 1 %}prio-low{% endif %}">
-          <a href="{% url 'tickets:detail' ticket.pk %}">
-            <span class="ticket-icon">{% include "partials/icon_ticket.html" %}</span>
-            <div class="ticket-main">
-              <div class="ticket-title">{{ ticket.title }}</div>
-              <div class="ticket-meta">
-                <span>{{ ticket.code }}</span>
-                <span>{{ ticket.category }}</span>
-                <span>{{ ticket.created_at|date:"d/m/Y H:i" }}</span>
-                <span>Xử lý: {{ ticket.assignee|default:"chưa có" }}</span>
-              </div>
-            </div>
-            <div class="ticket-side">
-              <span class="badge status-{{ ticket.status }}">{{ ticket.get_status_display }}</span>
-              <span class="badge prio-{{ ticket.priority }}">{{ ticket.get_priority_display }}</span>
-            </div>
-          </a>
-        </li>
+    <select name="status" aria-label="Trạng thái">
+      <option value="">Mọi trạng thái</option>
+      {% for value, label in status_choices %}
+        <option value="{{ value }}" {% if current.status == value %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
-    </ul>
+    </select>
 
-    {% if is_paginated %}
-      <div class="pagination">
-        <span>Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
-        <div class="actions">
-          {% if page_obj.has_previous %}
-            <a class="btn btn-outline" href="?page={{ page_obj.previous_page_number }}">‹ Trước</a>
-          {% endif %}
-          {% if page_obj.has_next %}
-            <a class="btn btn-outline" href="?page={{ page_obj.next_page_number }}">Sau ›</a>
-          {% endif %}
-        </div>
-      </div>
+    <select name="priority" aria-label="Mức ưu tiên">
+      <option value="">Mọi mức ưu tiên</option>
+      {% for value, label in priority_choices %}
+        <option value="{{ value }}" {% if current.priority == value|stringformat:"s" %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="category" aria-label="Danh mục">
+      <option value="">Mọi danh mục</option>
+      {% for category in categories %}
+        <option value="{{ category.pk }}" {% if current.category == category.pk|stringformat:"s" %}selected{% endif %}>{{ category.name }}</option>
+      {% endfor %}
+    </select>
+
+    {% if agents is not None %}
+      <select name="assignee" aria-label="Người xử lý">
+        <option value="">Mọi nhân viên</option>
+        {% for agent in agents %}
+          <option value="{{ agent.pk }}" {% if current.assignee == agent.pk|stringformat:"s" %}selected{% endif %}>{{ agent.get_full_name|default:agent.username }}</option>
+        {% endfor %}
+      </select>
     {% endif %}
-  {% else %}
-    <div class="card">
-      <div class="empty">
-        <span class="ticket-icon">{% include "partials/icon_ticket.html" %}</span>
-        <h2>Chưa có ticket nào</h2>
-        <p>Gửi yêu cầu hỗ trợ đầu tiên để bắt đầu.</p>
-        <a class="btn btn-primary" href="{% url 'tickets:create' %}">+ Tạo ticket</a>
-      </div>
+
+    {% if user.role != "customer" %}
+      <select name="sla_breached" aria-label="SLA">
+        <option value="">Mọi SLA</option>
+        <option value="true" {% if current.sla_breached == "true" %}selected{% endif %}>Quá hạn SLA</option>
+        <option value="false" {% if current.sla_breached == "false" %}selected{% endif %}>Còn hạn</option>
+      </select>
+    {% endif %}
+
+    <noscript><button class="btn btn-outline" type="submit">Lọc</button></noscript>
+  </form>
+
+  {% if user.role == "manager" %}
+    <div class="export-bar">
+      {# hx-include: gửi kèm bộ lọc đang chọn, xuất đúng các ticket đang thấy (US15) #}
+      <button class="btn btn-outline" type="button"
+              hx-post="{% url 'tickets:export' %}"
+              hx-include="#filter-form select"
+              hx-target="#export-status"
+              hx-disabled-elt="this">
+        Xuất Excel
+      </button>
+      <div id="export-status" aria-live="polite"></div>
     </div>
   {% endif %}
+
+  <div id="results">
+    {% include "tickets/partials/ticket_results.html" %}
+  </div>
 {% endblock %}
