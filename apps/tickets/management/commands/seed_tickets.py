@@ -165,6 +165,11 @@ class Command(BaseCommand):
     def ensure_users(self, role, prefix, label, minimum):
         """Lấy user theo vai trò; thiếu thì tạo thêm <prefix>01, <prefix>02..."""
         users = list(User.objects.filter(role=role).order_by("id"))
+        # Tài khoản cũ chưa có email thì bổ sung, để thử gửi email (tuần 8) qua Mailpit
+        for user in users:
+            if not user.email:
+                user.email = f"{user.username}@example.com"
+                user.save(update_fields=["email"])
         password = make_password(SEED_PASSWORD)
         n = 1
         created_count = 0
@@ -176,6 +181,7 @@ class Command(BaseCommand):
                     "role": role,
                     "password": password,
                     "first_name": f"{label} {n:02d}",
+                    "email": f"{username}@example.com",
                 },
             )
             if created:

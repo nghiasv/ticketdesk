@@ -61,7 +61,24 @@ def test_us06_khong_gan_duoc_cho_khach_hang(api_as, manager, customer):
 
     resp = api_as(manager).post(url(ticket, "assign"), {"assignee": customer.id})
 
-    assert resp.status_code == 404
+    assert resp.status_code == 400
+    assert resp.data["code"] == "invalid_assignee"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"assignee": "abc"}, {"assignee": 999999}],
+    ids=["thieu-truong", "sai-kieu", "khong-ton-tai"],
+)
+def test_us06_body_gan_khong_hop_le(api_as, manager, body):
+    ticket = TicketFactory()
+
+    resp = api_as(manager).post(url(ticket, "assign"), body, format="json")
+
+    assert resp.status_code == 400
+    assert "assignee" in resp.data
+    ticket.refresh_from_db()
+    assert ticket.assignee is None
 
 
 def test_us06_khong_gan_duoc_cho_nhan_vien_da_nghi(api_as, manager):

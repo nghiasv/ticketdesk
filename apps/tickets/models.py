@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -138,3 +139,51 @@ class Comment(models.Model):
 
     def __str__(self) -> str:
         return f"Bình luận #{self.pk} của {self.ticket_id}"
+
+
+class ExportJob(models.Model):
+    """Một lần xuất danh sách ticket ra Excel (US15), chạy nền bằng Celery.
+
+    id là UUID để không đoán được đường dẫn tải của người khác.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Đang tạo"
+        SUCCESS = "success", "Hoàn tất"
+        FAILURE = "failure", "Thất bại"
+
+    # Báo cáo chỉ giữ 24 giờ (api-spec mục 5), sau đó xoá tệp
+    EXPIRE_AFTER = timedelta(hours=24)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="export_jobs",
+    )
+    # Bộ lọc lúc bấm xuất (status, assignee, start_date...), task đọc lại để lọc
+    filters = models.JSONField(default=dict, blank=True)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING
+    )
+    file = models.FileField(upload_to="exports/%Y/%m/", blank=True)
+    row_count = models.PositiveIntegerField(null=True, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Xuất Excel {self.id} ({self.get_status_display()})"
+
+    @property
+    def expires_at(self):
+        return self.created_at + self.EXPIRE_AFTER
+
+    @property
+    def is_expired(self) -> bool:
+        from django.utils import timezone
+
+        return timezone.now() >= self.expires_at

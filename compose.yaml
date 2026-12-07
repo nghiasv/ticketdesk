@@ -14,5 +14,17 @@ services:
       interval: 5s
       retries: 5
 
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "1025:1025"   # port SMTP
+      - "8025:8025"   # UI web
+
 volumes:
   pgdata:
+

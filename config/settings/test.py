@@ -6,3 +6,6 @@ CELERY_TASK_ALWAYS_EAGER = True
 SECRET_KEY = "test-only-secret-key-not-for-production-0123456789"
 # Không đặt EMAIL_BACKEND: Django 6.1 đã deprecate setting này, và khi chạy test
 # Django tự dùng backend locmem (mail.outbox), không gửi mail thật.
+CELERY_TASK_EAGER_PROPAGATES = True  # task lỗi thì test thấy lỗi ngay
+# Cache trong bộ nhớ: test không cần Redis và không dính dữ liệu của dev
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
