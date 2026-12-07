@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse
 from drf_spectacular.types import OpenApiTypes
@@ -18,11 +17,11 @@ from apps.tickets.services import (
     TransitionNotAllowedError,
     assign_ticket,
     claim_ticket,
+    start_export,
     transition_ticket,
 )
-from apps.tickets.tasks import export_tickets
 
-from .filters import TicketFilter
+from .filters import TicketFilter, clean_export_filters
 from .permissions import IsAgent, IsManager, IsStaffOrOwnerReadOnly
 from .serializers import (
     AssignSerializer,
@@ -196,26 +195,10 @@ class ExportJobViewSet(
         responses={202: ExportJobSerializer},
     )
     def create(self, request, *args, **kwargs):
-        # Dùng chính TicketFilter để kiểm tra bộ lọc: sai kiểu / sai ngày -> 400
-        filterset = TicketFilter(request.data, queryset=Ticket.objects.none())
-        if not filterset.is_valid():
-            return Response(filterset.errors, status=status.HTTP_400_BAD_REQUEST)
-        start, end = (
-            filterset.form.cleaned_data.get(k) for k in ("start_date", "end_date")
-        )
-        if start and end and start > end:
-            return Response(
-                {"end_date": ["Ngày kết thúc phải sau hoặc bằng ngày bắt đầu."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        filters = {
-            name: str(request.data[name])
-            for name in TicketFilter.base_filters
-            if request.data.get(name) not in (None, "")
-        }
-        job = ExportJob.objects.create(created_by=request.user, filters=filters)
-        # Worker chỉ chạy khi job đã thật sự nằm trong database
-        transaction.on_commit(lambda: export_tickets.delay(str(job.pk)))
+        filters, errors = clean_export_filters(request.data)
+        if errors:
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+        job = start_export(request.user, filters)
         return Response(self.get_serializer(job).data, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(

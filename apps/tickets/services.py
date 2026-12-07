@@ -7,8 +7,8 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 
-from .models import Ticket
-from .tasks import send_ticket_email
+from .models import ExportJob, Ticket
+from .tasks import export_tickets, send_ticket_email
 
 STATS_KEY = "dashboard:stats"
 STATS_TIMEOUT = 300  # 5 phút; dữ liệu thay đổi thì xoá cache ngay (signals.py)
@@ -105,6 +105,15 @@ ALLOWED_TRANSITIONS = {
 }
 
 
+def available_transitions(ticket: Ticket, user: User) -> list[str]:
+    """Các trạng thái mà user được chuyển ticket sang, để giao diện chỉ hiện nút hợp lệ."""
+    return [
+        new_status
+        for (old_status, new_status), checks in ALLOWED_TRANSITIONS.items()
+        if old_status == ticket.status and any(check(ticket, user) for check in checks)
+    ]
+
+
 @transaction.atomic
 def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
     """Chuyển trạng thái theo bảng 3.2 tài liệu yêu cầu (US08)."""
@@ -138,6 +147,15 @@ def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
     if new_status == Ticket.Status.RESOLVED:
         queue_ticket_email(ticket.pk, "resolved")  # US12 kịch bản 3
     return ticket
+
+
+# ------------------------------------------------------------------ Xuất Excel (US15)
+def start_export(user: User, filters: dict) -> ExportJob:
+    """Tạo job xuất Excel; Celery tạo tệp sau khi commit. API và trang web cùng gọi."""
+    job = ExportJob.objects.create(created_by=user, filters=filters)
+    # Worker chỉ chạy khi job đã thật sự nằm trong database
+    transaction.on_commit(lambda: export_tickets.delay(str(job.pk)))
+    return job
 
 
 # ------------------------------------------------------------------ Thống kê có cache
