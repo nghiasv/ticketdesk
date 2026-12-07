@@ -1,7 +1,8 @@
+from django.urls import reverse
 from rest_framework import serializers
 
 from apps.accounts.models import User
-from apps.tickets.models import Category, Comment, Ticket
+from apps.tickets.models import Category, Comment, ExportJob, Ticket
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -72,3 +73,50 @@ class CommentSerializer(serializers.ModelSerializer):
         fields = ["id", "author", "content", "is_internal", "created_at"]
         # content: DRF tự cắt khoảng trắng và báo lỗi 400 nếu rỗng
         read_only_fields = ["created_at"]
+
+
+class ExportRequestSerializer(serializers.Serializer):
+    """Body của POST /api/reports/exports/ (chỉ để mô tả trên Swagger).
+
+    Kiểm tra thật do TicketFilter làm, để bộ lọc khi xuất giống hệt danh sách ticket.
+    Mọi trường đều không bắt buộc; bỏ trống là xuất tất cả.
+    """
+
+    status = serializers.ChoiceField(choices=Ticket.Status.choices, required=False)
+    priority = serializers.ChoiceField(choices=Ticket.Priority.choices, required=False)
+    assignee = serializers.IntegerField(required=False)
+    category = serializers.IntegerField(required=False)
+    sla_breached = serializers.BooleanField(required=False)
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+
+
+class ExportJobSerializer(serializers.ModelSerializer):
+    """Trạng thái một lần xuất Excel (api-spec mục 3.4)."""
+
+    is_expired = serializers.BooleanField(read_only=True)
+    expires_at = serializers.DateTimeField(read_only=True)
+    download_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExportJob
+        fields = [
+            "id",
+            "status",
+            "filters",
+            "row_count",
+            "created_at",
+            "finished_at",
+            "expires_at",
+            "is_expired",
+            "download_url",
+        ]
+        read_only_fields = fields
+
+    def get_download_url(self, job) -> str | None:
+        # Chỉ có link khi đã tạo xong và chưa hết hạn (US15 kịch bản 2)
+        if job.status != ExportJob.Status.SUCCESS or job.is_expired or not job.file:
+            return None
+        url = reverse("export-download", args=[job.pk])
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request else url

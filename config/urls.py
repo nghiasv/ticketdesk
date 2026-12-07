@@ -23,11 +23,12 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from apps.tickets.api.views import CategoryViewSet, TicketViewset
+from apps.tickets.api.views import CategoryViewSet, ExportJobViewSet, TicketViewset
 
 router = DefaultRouter()
 router.register("tickets", TicketViewset, basename="ticket")
 router.register("categories", CategoryViewSet, basename="category")
+router.register("reports/exports", ExportJobViewSet, basename="export")
 
 urlpatterns = [
     path("", RedirectView.as_view(pattern_name="tickets:list")),

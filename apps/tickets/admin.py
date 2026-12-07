@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 
-from .models import Category, Comment, Ticket
+from .models import Category, Comment, ExportJob, Ticket
 
 
 @admin.register(Ticket)
@@ -57,3 +57,11 @@ class CommentAdmin(admin.ModelAdmin):
     list_filter = ["is_internal"]
     search_fields = ["content", "ticket__title"]
     raw_id_fields = ["ticket"]
+
+
+@admin.register(ExportJob)
+class ExportJobAdmin(admin.ModelAdmin):
+    list_display = ["id", "created_by", "status", "row_count", "created_at"]
+    list_filter = ["status"]
+    list_select_related = ["created_by"]
+    readonly_fields = [f.name for f in ExportJob._meta.fields]

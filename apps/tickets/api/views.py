@@ -1,12 +1,15 @@
+from django.db import transaction
 from django.db.models import Q
-from drf_spectacular.utils import extend_schema
-from rest_framework import status, viewsets
+from django.http import FileResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.accounts.models import User
-from apps.tickets.models import Category, Ticket
+from apps.tickets.models import Category, ExportJob, Ticket
 from apps.tickets.services import (
     InvalidAssigneeError,
     InvalidTransitionError,
@@ -17,6 +20,7 @@ from apps.tickets.services import (
     claim_ticket,
     transition_ticket,
 )
+from apps.tickets.tasks import export_tickets
 
 from .filters import TicketFilter
 from .permissions import IsAgent, IsManager, IsStaffOrOwnerReadOnly
@@ -24,6 +28,8 @@ from .serializers import (
     AssignSerializer,
     CategorySerializer,
     CommentSerializer,
+    ExportJobSerializer,
+    ExportRequestSerializer,
     TicketSerializer,
     TransitionSerializer,
 )
@@ -165,3 +171,85 @@ class TicketViewset(viewsets.ModelViewSet):
             )
         serializer.save(ticket=ticket, author=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ExportJobViewSet(
+    mixins.CreateModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
+):
+    """Xuất danh sách ticket ra Excel chạy nền (US15).
+
+    POST nhận các bộ lọc giống danh sách ticket (status, priority, assignee,
+    category, sla_breached, start_date, end_date), trả 202 ngay, Celery tạo tệp sau.
+    """
+
+    serializer_class = ExportJobSerializer
+    permission_classes = [IsAuthenticated, IsManager]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # lúc sinh Swagger chưa có user
+            return ExportJob.objects.none()
+        # Chỉ xem báo cáo của chính mình; của người khác -> 404
+        return ExportJob.objects.filter(created_by=self.request.user)
+
+    @extend_schema(
+        request=ExportRequestSerializer,
+        responses={202: ExportJobSerializer},
+    )
+    def create(self, request, *args, **kwargs):
+        # Dùng chính TicketFilter để kiểm tra bộ lọc: sai kiểu / sai ngày -> 400
+        filterset = TicketFilter(request.data, queryset=Ticket.objects.none())
+        if not filterset.is_valid():
+            return Response(filterset.errors, status=status.HTTP_400_BAD_REQUEST)
+        start, end = (
+            filterset.form.cleaned_data.get(k) for k in ("start_date", "end_date")
+        )
+        if start and end and start > end:
+            return Response(
+                {"end_date": ["Ngày kết thúc phải sau hoặc bằng ngày bắt đầu."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        filters = {
+            name: str(request.data[name])
+            for name in TicketFilter.base_filters
+            if request.data.get(name) not in (None, "")
+        }
+        job = ExportJob.objects.create(created_by=request.user, filters=filters)
+        # Worker chỉ chạy khi job đã thật sự nằm trong database
+        transaction.on_commit(lambda: export_tickets.delay(str(job.pk)))
+        return Response(self.get_serializer(job).data, status=status.HTTP_202_ACCEPTED)
+
+    @extend_schema(
+        responses={
+            (
+                200,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ): (OpenApiTypes.BINARY),
+            409: OpenApiResponse(description="Báo cáo chưa tạo xong hoặc bị lỗi"),
+            410: OpenApiResponse(description="Báo cáo đã hết hạn (quá 24 giờ)"),
+        }
+    )
+    @action(detail=True, methods=["get"])
+    def download(self, request, pk=None):
+        job = self.get_object()
+        if job.is_expired or (job.status == ExportJob.Status.SUCCESS and not job.file):
+            return Response(
+                {
+                    "detail": "Báo cáo đã hết hạn, vui lòng xuất lại.",
+                    "code": "export_expired",
+                },
+                status=status.HTTP_410_GONE,
+            )
+        if job.status != ExportJob.Status.SUCCESS:
+            return Response(
+                {
+                    "detail": "Báo cáo chưa tạo xong hoặc đã bị lỗi.",
+                    "code": "export_not_ready",
+                    "status": job.status,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return FileResponse(
+            job.file.open("rb"),
+            as_attachment=True,
+            filename=job.file.name.rsplit("/", 1)[-1],
+        )

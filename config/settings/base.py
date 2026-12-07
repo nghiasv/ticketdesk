@@ -38,6 +38,14 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+SPECTACULAR_SETTINGS = {
+    # Ticket và ExportJob đều có trường "status": đặt tên enum riêng cho Swagger
+    "ENUM_NAME_OVERRIDES": {
+        "TicketStatusEnum": "apps.tickets.models.Ticket.Status",
+        "ExportStatusEnum": "apps.tickets.models.ExportJob.Status",
+    },
+}
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -73,6 +81,9 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+# Tệp do hệ thống tạo (báo cáo Excel). Không public: tải qua API có kiểm tra quyền
+MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = "media/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 SECRET_KEY = env("DJANGO_SECRET_KEY")
@@ -103,6 +114,11 @@ CELERY_BEAT_SCHEDULE = {
     "cap-nhat-qua-han-sla": {
         "task": "apps.tickets.tasks.update_sla_breaches",
         "schedule": crontab(minute="*/15"),
+    },
+    # Xoá tệp Excel đã quá 24 giờ, chạy đầu mỗi giờ
+    "xoa-bao-cao-het-han": {
+        "task": "apps.tickets.tasks.delete_expired_exports",
+        "schedule": crontab(minute=0),
     },
 }
 
