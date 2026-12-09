@@ -4,9 +4,10 @@ import pytest
 from django.contrib.messages import get_messages
 from django.urls import reverse
 
+from apps.tickets.forms import AssignForm
 from apps.tickets.models import Comment, ExportJob, Ticket
 
-from .factories import CategoryFactory, CommentFactory, TicketFactory
+from .factories import AgentFactory, CategoryFactory, CommentFactory, TicketFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -447,3 +448,14 @@ class TestExportFromWeb:
 
     def test_nhan_vien_khong_xuat_duoc(self, login, agent):
         assert login(agent).post(reverse("tickets:export")).status_code == 403
+
+
+def test_o_giao_cho_hien_ho_ten_nhan_vien():
+    co_ten = AgentFactory(first_name="Bình", last_name="Trần")
+    chua_co_ten = AgentFactory(first_name="", last_name="")
+    field = AssignForm().fields["assignee"]
+
+    labels = {label for _, label in field.choices}
+
+    assert co_ten.get_full_name() in labels
+    assert chua_co_ten.username in labels  # chưa có họ tên thì hiện username

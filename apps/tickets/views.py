@@ -6,8 +6,9 @@ trạng thái hay người xử lý. Quyền xem ticket lọc trong get_queryset
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Q
-from django.http import HttpResponseRedirect
+from django.http import HttpRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils.cache import patch_vary_headers
@@ -41,7 +42,15 @@ from .services import (
 )
 
 
-def is_htmx(request) -> bool:
+def current_user(request: HttpRequest) -> User:
+    """User đang đăng nhập. Chỉ gọi trong view đã có LoginRequiredMixin."""
+    user = request.user
+    if not isinstance(user, User):  # LoginRequiredMixin đã chặn từ trước
+        raise PermissionDenied
+    return user
+
+
+def is_htmx(request: HttpRequest) -> bool:
     # Khi bấm Back, HTMX xin lại cả trang (HX-History-Restore-Request): trả trang đầy đủ
     return bool(
         request.headers.get("HX-Request")
@@ -52,18 +61,22 @@ def is_htmx(request) -> bool:
 class RoleRequiredMixin(UserPassesTestMixin):
     """Chỉ cho các vai trò trong allowed_roles; người khác nhận 403."""
 
+    request: HttpRequest
     allowed_roles: tuple[str, ...] = ()
 
     def test_func(self):
-        # Chưa đăng nhập thì AnonymousUser không có role: trả False để chuyển tới login
+        # Chưa đăng nhập thì user là AnonymousUser (không có role): trả False
+        # để chuyển tới trang đăng nhập
         user = self.request.user
-        return user.is_authenticated and user.role in self.allowed_roles
+        return isinstance(user, User) and user.role in self.allowed_roles
 
 
 class TicketQuerysetMixin:
+    request: HttpRequest
+
     def get_queryset(self):
         # Quyền xem ticket theo api-spec mục 4, giống TicketViewset.get_queryset
-        user = self.request.user
+        user = current_user(self.request)
         qs = Ticket.objects.select_related("category", "assignee", "created_by")
         if user.role == User.Role.MANAGER:
             return qs
@@ -122,7 +135,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
         context["status_choices"] = Ticket.Status.choices
         context["priority_choices"] = Ticket.Priority.choices
         context["categories"] = Category.objects.filter(is_active=True)
-        if self.request.user.role == User.Role.MANAGER:
+        if current_user(self.request).role == User.Role.MANAGER:
             context["agents"] = User.objects.filter(role=User.Role.AGENT).order_by(
                 "first_name", "username"
             )
@@ -140,7 +153,7 @@ class TicketListView(LoginRequiredMixin, TicketQuerysetMixin, ListView):
 class TicketDetailView(LoginRequiredMixin, TicketQuerysetMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        ticket, user = self.object, self.request.user
+        ticket, user = self.object, current_user(self.request)
         is_open = ticket.status != Ticket.Status.CLOSED
 
         context["transitions"] = available_transitions(ticket, user)
@@ -179,6 +192,7 @@ class TicketCreateView(LoginRequiredMixin, RoleRequiredMixin, CreateView):
     # Giống API: chỉ khách hàng tạo ticket
     allowed_roles = (User.Role.CUSTOMER,)
     form_class = TicketForm
+    object: Ticket  # có giá trị sau form_valid
     template_name = "tickets/ticket_form.html"
 
     def form_valid(self, form):
@@ -201,7 +215,7 @@ class TicketUpdateView(
     template_name = "tickets/ticket_form.html"
 
     def test_func(self):
-        return can_edit(self.get_object(), self.request.user)
+        return can_edit(self.get_object(), current_user(self.request))
 
     def form_valid(self, form):
         messages.success(self.request, "Đã lưu thay đổi.")
@@ -297,18 +311,19 @@ class CommentCreateView(LoginRequiredMixin, TicketQuerysetMixin, View):
     def post(self, request, pk):
         ticket = get_object_or_404(self.get_queryset(), pk=pk)
         form = CommentForm(request.POST, user=request.user)
-        if form.is_valid():
+        saved = form.is_valid()
+        if saved:
             form.instance.ticket = ticket
             form.instance.author = request.user
             form.save()
-            form = None  # trả form trống sau khi gửi
         if is_htmx(request):
             return render(
                 request,
                 "tickets/partials/comments.html",
-                comment_context(ticket, request.user, form),
+                # Gửi xong thì trả form trống, lỗi thì trả lại form kèm thông báo
+                comment_context(ticket, request.user, None if saved else form),
             )
-        if form is not None:
+        if not saved:
             messages.error(request, "Nội dung bình luận không được để trống.")
         return HttpResponseRedirect(
             reverse("tickets:detail", args=[ticket.pk]) + "#comments"

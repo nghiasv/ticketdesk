@@ -12,7 +12,9 @@ class CategorySerializer(serializers.ModelSerializer):
 
 
 class TicketSerializer(serializers.ModelSerializer):
-    created_by = serializers.StringRelatedField(read_only=True)
+    created_by: "serializers.StringRelatedField[User]" = serializers.StringRelatedField(
+        read_only=True
+    )
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     priority_display = serializers.CharField(
         source="get_priority_display", read_only=True
@@ -66,7 +68,9 @@ class TransitionSerializer(serializers.Serializer):
 
 
 class CommentSerializer(serializers.ModelSerializer):
-    author = serializers.StringRelatedField(read_only=True)
+    author: "serializers.StringRelatedField[User]" = serializers.StringRelatedField(
+        read_only=True
+    )
 
     class Meta:
         model = Comment

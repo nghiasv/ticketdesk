@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import environ
 from celery.schedules import crontab
@@ -133,4 +134,6 @@ CACHES = {
 # Django 6.1 dùng MAILERS thay cho EMAIL_BACKEND/EMAIL_HOST (đã deprecated).
 # Mặc định in email ra console; dev.py chuyển sang Mailpit, test tự dùng locmem.
 DEFAULT_FROM_EMAIL = "TicketDesk <no-reply@ticketdesk.local>"
-MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
+MAILERS: dict[str, dict[str, Any]] = {
+    "default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}
+}
