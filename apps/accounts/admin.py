@@ -8,5 +8,5 @@ from .models import User
 class UserAdmin(BaseUserAdmin):
     list_display = ["username", "email", "role", "is_staff"]
     list_filter = [*BaseUserAdmin.list_filter, "role"]
-    fieldsets = [*BaseUserAdmin.fieldsets, ("Vai trò", {"fields": ["role"]})]
+    fieldsets = [*(BaseUserAdmin.fieldsets or ()), ("Vai trò", {"fields": ["role"]})]
     add_fieldsets = [*BaseUserAdmin.add_fieldsets, ("Vai trò", {"fields": ["role"]})]

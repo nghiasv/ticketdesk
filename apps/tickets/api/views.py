@@ -60,10 +60,12 @@ class TicketViewset(viewsets.ModelViewSet):
 
         user = self.request.user
         qs = Ticket.objects.select_related("created_by", "assignee", "category")
+        if not isinstance(user, User):  # IsAuthenticated đã chặn, chỉ để rõ kiểu
+            return qs.none()
         if user.role == User.Role.MANAGER:
             return qs
         if user.role == User.Role.CUSTOMER:
-            return qs.filter(created_by=self.request.user)
+            return qs.filter(created_by=user)
         if user.role == User.Role.AGENT:
             return qs.filter(Q(assignee=user) | Q(assignee__isnull=True))
         return qs.none()
@@ -188,7 +190,10 @@ class ExportJobViewSet(
         if getattr(self, "swagger_fake_view", False):  # lúc sinh Swagger chưa có user
             return ExportJob.objects.none()
         # Chỉ xem báo cáo của chính mình; của người khác -> 404
-        return ExportJob.objects.filter(created_by=self.request.user)
+        user = self.request.user
+        if not isinstance(user, User):
+            return ExportJob.objects.none()
+        return ExportJob.objects.filter(created_by=user)
 
     @extend_schema(
         request=ExportRequestSerializer,

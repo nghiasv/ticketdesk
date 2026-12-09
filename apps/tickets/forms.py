@@ -1,5 +1,7 @@
 """Form cho giao diện web (tuần 9). Quy tắc giống API: cùng giới hạn, cùng thông báo."""
 
+from typing import cast
+
 from django import forms
 
 from apps.accounts.models import User
@@ -30,8 +32,9 @@ class TicketForm(forms.ModelForm):
         active = Category.objects.filter(is_active=True)
         if self.instance.pk:
             active = active | Category.objects.filter(pk=self.instance.category_id)
-        self.fields["category"].queryset = active.distinct()
-        self.fields["category"].empty_label = "Chọn danh mục"
+        category = cast(forms.ModelChoiceField, self.fields["category"])
+        category.queryset = active.distinct()
+        category.empty_label = "Chọn danh mục"
 
     def clean_title(self):
         # Giống validate_title của API
@@ -66,17 +69,16 @@ class CommentForm(forms.ModelForm):
             del self.fields["is_internal"]
 
 
+class AgentChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj) -> str:
+        return obj.get_full_name() or obj.username
+
+
 class AssignForm(forms.Form):
-    assignee = forms.ModelChoiceField(
+    assignee = AgentChoiceField(
         label="Giao cho",
         queryset=User.objects.filter(role=User.Role.AGENT, is_active=True).order_by(
             "first_name", "username"
         ),
         empty_label="Chọn nhân viên",
     )
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["assignee"].label_from_instance = lambda u: (
-            u.get_full_name() or u.username
-        )

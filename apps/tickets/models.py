@@ -31,7 +31,11 @@ class Ticket(models.Model):
         HIGH = 3, "Cao"
 
     # Thời hạn xử lý theo mục 3.3 tài liệu yêu cầu, tính từ lúc tạo tới lúc "Đã xử lý"
-    SLA_HOURS = {Priority.HIGH: 4, Priority.MEDIUM: 24, Priority.LOW: 72}
+    SLA_HOURS: dict[int, int] = {
+        Priority.HIGH: 4,
+        Priority.MEDIUM: 24,
+        Priority.LOW: 72,
+    }
     # Trạng thái được coi là đã xử lý xong, khi đó resolved_at phải có giá trị
     DONE_STATUSES = (Status.RESOLVED, Status.CLOSED)
 

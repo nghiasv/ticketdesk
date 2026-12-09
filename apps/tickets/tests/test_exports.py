@@ -39,6 +39,7 @@ def export(api_as, manager, django_capture_on_commit_callbacks):
 def read_rows(job: ExportJob) -> list[tuple]:
     with job.file.open("rb") as f:
         sheet = load_workbook(BytesIO(f.read())).active
+    assert sheet is not None
     return list(sheet.iter_rows(values_only=True))
 
 

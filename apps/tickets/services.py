@@ -1,5 +1,7 @@
 """Nghiệp vụ của ticket. View và API (tuần 6) gọi vào đây, không tự sửa ticket."""
 
+from collections.abc import Callable
+
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
@@ -86,6 +88,10 @@ def claim_ticket(ticket_id: int, agent: User) -> Ticket:
     return ticket
 
 
+# Hàm kiểm tra ai được thực hiện một bước chuyển trạng thái
+Check = Callable[[Ticket, User], bool]
+
+
 def _is_agent_in_charge(ticket: Ticket, user: User) -> bool:
     return user.role == User.Role.AGENT and ticket.assignee_id == user.id
 
@@ -98,7 +104,7 @@ def _is_manager(ticket: Ticket, user: User) -> bool:
     return user.role == User.Role.MANAGER
 
 
-ALLOWED_TRANSITIONS = {
+ALLOWED_TRANSITIONS: dict[tuple[str, str], list[Check]] = {
     (Ticket.Status.IN_PROGRESS, Ticket.Status.RESOLVED): [_is_agent_in_charge],
     (Ticket.Status.RESOLVED, Ticket.Status.CLOSED): [_is_owner, _is_manager],
     (Ticket.Status.RESOLVED, Ticket.Status.IN_PROGRESS): [_is_owner],
@@ -216,7 +222,8 @@ def compute_stats() -> dict:
 
 
 def dashboard_stats() -> dict:
-    return cache.get_or_set(STATS_KEY, compute_stats, timeout=STATS_TIMEOUT)
+    stats = cache.get_or_set(STATS_KEY, compute_stats, timeout=STATS_TIMEOUT)
+    return stats if stats is not None else compute_stats()
 
 
 def invalidate_stats() -> None:

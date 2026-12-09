@@ -13,7 +13,7 @@ from apps.tickets.models import Ticket
 register = template.Library()
 
 # Nhãn và kiểu nút cho từng bước chuyển, theo trạng thái đích
-TRANSITION_BUTTONS = {
+TRANSITION_BUTTONS: dict[str, tuple[str, str]] = {
     Ticket.Status.RESOLVED: ("Đánh dấu đã xử lý", "btn-primary"),
     Ticket.Status.CLOSED: ("Xác nhận và đóng ticket", "btn-outline"),
     Ticket.Status.IN_PROGRESS: ("Mở lại ticket", "btn-danger"),
