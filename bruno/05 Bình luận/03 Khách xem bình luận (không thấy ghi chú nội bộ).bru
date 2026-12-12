@@ -1,0 +1,19 @@
+meta {
+  name: Khách xem bình luận (không thấy ghi chú nội bộ)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/tickets/{{ticketId2}}/comments/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+assert {
+  res.status: eq 200
+}

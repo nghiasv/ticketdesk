@@ -1,0 +1,32 @@
+meta {
+  name: Khách tạo ticket
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "title": "Không đăng nhập được email công ty",
+    "description": "Từ sáng nay Outlook báo sai mật khẩu dù đã đổi mật khẩu.",
+    "category": "{{categoryId}}",
+    "priority": 3
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  bru.setVar("ticketId", res.body.id);
+}

@@ -1,0 +1,19 @@
+meta {
+  name: Nhận lại ticket đã có người nhận
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/claim/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{agentToken}}
+}
+
+assert {
+  res.status: eq 409
+}

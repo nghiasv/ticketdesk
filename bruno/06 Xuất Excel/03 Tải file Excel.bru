@@ -1,0 +1,23 @@
+meta {
+  name: Tải file Excel
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/reports/exports/{{exportId}}/download/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{managerToken}}
+}
+
+assert {
+  res.status: in 200, 409
+}
+
+docs {
+  200 khi worker đã tạo xong file; 409 (export_not_ready) nếu chưa xong, gửi lại sau vài giây.
+}
