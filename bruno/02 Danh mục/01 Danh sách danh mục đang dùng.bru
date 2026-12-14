@@ -1,0 +1,27 @@
+meta {
+  name: Danh sách danh mục đang dùng
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/categories/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  bru.setVar("categoryId", res.body[0].id);
+}
+
+docs {
+  Lưu id danh mục đầu tiên để dùng khi tạo ticket.
+}

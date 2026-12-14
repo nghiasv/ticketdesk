@@ -1,0 +1,25 @@
+meta {
+  name: Khách không được gán ticket
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId2}}/assign/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "assignee": "{{agentId}}"
+  }
+}
+
+assert {
+  res.status: eq 403
+}

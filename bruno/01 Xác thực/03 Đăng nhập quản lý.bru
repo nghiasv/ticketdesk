@@ -1,0 +1,26 @@
+meta {
+  name: Đăng nhập quản lý
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/auth/token/
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "username": "{{managerUsername}}",
+    "password": "{{managerPassword}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  bru.setVar("managerToken", res.body.access);
+}

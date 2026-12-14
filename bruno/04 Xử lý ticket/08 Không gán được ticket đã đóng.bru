@@ -1,0 +1,25 @@
+meta {
+  name: Không gán được ticket đã đóng
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/assign/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{managerToken}}
+}
+
+body:json {
+  {
+    "assignee": "{{agentId}}"
+  }
+}
+
+assert {
+  res.status: eq 409
+}

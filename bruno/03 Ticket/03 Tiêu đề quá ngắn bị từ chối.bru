@@ -1,0 +1,27 @@
+meta {
+  name: Tiêu đề quá ngắn bị từ chối
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "title": "Lỗi",
+    "description": "Thiếu thông tin",
+    "category": "{{categoryId}}"
+  }
+}
+
+assert {
+  res.status: eq 400
+}

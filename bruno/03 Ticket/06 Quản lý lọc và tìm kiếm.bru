@@ -1,0 +1,19 @@
+meta {
+  name: Quản lý lọc và tìm kiếm
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/tickets/?status=new&priority=3&search=email&ordering=-created_at
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{managerToken}}
+}
+
+assert {
+  res.status: eq 200
+}

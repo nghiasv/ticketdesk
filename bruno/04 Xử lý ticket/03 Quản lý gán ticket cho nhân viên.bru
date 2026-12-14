@@ -1,0 +1,25 @@
+meta {
+  name: Quản lý gán ticket cho nhân viên
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId2}}/assign/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{managerToken}}
+}
+
+body:json {
+  {
+    "assignee": "{{agentId}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+}

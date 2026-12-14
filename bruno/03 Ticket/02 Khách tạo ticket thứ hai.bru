@@ -1,0 +1,32 @@
+meta {
+  name: Khách tạo ticket thứ hai
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "title": "Máy in tầng 3 bị kẹt giấy",
+    "description": "Máy in khu kế toán kẹt giấy liên tục.",
+    "category": "{{categoryId}}",
+    "priority": 1
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  bru.setVar("ticketId2", res.body.id);
+}

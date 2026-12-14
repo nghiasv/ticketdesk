@@ -1,0 +1,19 @@
+meta {
+  name: Danh sách ticket của khách
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/tickets/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+assert {
+  res.status: eq 200
+}

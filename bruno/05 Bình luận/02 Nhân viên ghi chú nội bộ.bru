@@ -1,0 +1,26 @@
+meta {
+  name: Nhân viên ghi chú nội bộ
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId2}}/comments/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{agentToken}}
+}
+
+body:json {
+  {
+    "content": "Cần thay trục cuốn giấy, đã báo bộ phận mua hàng.",
+    "is_internal": true
+  }
+}
+
+assert {
+  res.status: eq 201
+}

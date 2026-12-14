@@ -1,0 +1,27 @@
+meta {
+  name: Nhân viên không được tạo ticket
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{agentToken}}
+}
+
+body:json {
+  {
+    "title": "Nhân viên tạo thay khách",
+    "description": "Không được phép",
+    "category": "{{categoryId}}"
+  }
+}
+
+assert {
+  res.status: eq 403
+}
