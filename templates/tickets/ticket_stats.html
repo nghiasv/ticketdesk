@@ -36,7 +36,7 @@
           {% for agent in agents %}
             <tr>
               <td>
-                {{ agent.get_full_name|default:agent.username }}
+                {{ agent.name }}
                 {% if agent.recent_open %}
                   <div class="recent-tickets">
                     {% for t in agent.recent_open %}

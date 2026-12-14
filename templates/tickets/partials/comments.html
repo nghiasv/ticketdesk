@@ -1,0 +1,42 @@
+{% load ticket_tags %}
+{# Khung bình luận. Gửi bằng HTMX: server trả lại cả khung này (danh sách mới + form trống). #}
+<div id="comment-box">
+  {% if comments %}
+    <ul class="comment-list">
+      {% for comment in comments %}
+        <li class="comment {% if comment.is_internal %}internal{% endif %} {% if comment.author_id == ticket.created_by_id %}from-customer{% endif %}">
+          <span class="avatar">{{ comment.author.username|first }}</span>
+          <div class="comment-body">
+            <div class="comment-meta">
+              <strong>{{ comment.author|display_name }}</strong>
+              <span class="muted">{{ comment.author.get_role_display }} · {{ comment.created_at|date:"d/m/Y H:i" }}</span>
+              {% if comment.is_internal %}<span class="badge internal-badge">Nội bộ</span>{% endif %}
+            </div>
+            <div class="comment-content">{{ comment.content|linebreaksbr }}</div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">Chưa có trao đổi nào.</p>
+  {% endif %}
+
+  <form method="post" action="{% url 'tickets:comment' ticket.pk %}" class="comment-form" novalidate
+        hx-post="{% url 'tickets:comment' ticket.pk %}"
+        hx-target="#comment-box"
+        hx-swap="outerHTML"
+        hx-disabled-elt="find button">
+    {% csrf_token %}
+    <div class="field{% if comment_form.content.errors %} has-error{% endif %}">
+      <label class="sr-only" for="{{ comment_form.content.id_for_label }}">Bình luận</label>
+      {{ comment_form.content }}
+      {{ comment_form.content.errors }}
+    </div>
+    <div class="comment-actions">
+      {% if comment_form.is_internal %}
+        <label class="checkbox">{{ comment_form.is_internal }} {{ comment_form.is_internal.label }}</label>
+      {% endif %}
+      <button class="btn btn-primary" type="submit">Gửi</button>
+    </div>
+  </form>
+</div>

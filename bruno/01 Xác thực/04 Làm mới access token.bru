@@ -1,0 +1,25 @@
+meta {
+  name: Làm mới access token
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/auth/token/refresh/
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "refresh": "{{refreshToken}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  bru.setVar("customerToken", res.body.access);
+}

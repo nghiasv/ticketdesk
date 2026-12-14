@@ -1,0 +1,26 @@
+meta {
+  name: Khách không được tạo ghi chú nội bộ
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId2}}/comments/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "content": "Thử tạo ghi chú nội bộ",
+    "is_internal": true
+  }
+}
+
+assert {
+  res.status: eq 403
+}

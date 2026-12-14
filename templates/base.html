@@ -8,8 +8,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  {# HTMX: gửi request khi người dùng thao tác và thay một phần trang, không cần viết JS #}
+  <script src="https://unpkg.com/htmx.org@2.0.3/dist/htmx.min.js" integrity="sha384-0895/pl2MU10Hqc6jd4RvrthNlDiE9U1tWmX7WRESftEDRosgxNsQG/Ze9YMRzHq" crossorigin="anonymous"></script>
 </head>
-<body>
+{# Mọi request HTMX (POST bình luận, xuất Excel) gửi kèm CSRF token #}
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
   {% block body %}
     {% url 'logout' as logout_url %}
     {% with current=request.resolver_match.url_name %}
@@ -23,7 +26,9 @@
         <nav class="nav">
           {% if user.is_authenticated %}
             <a href="{% url 'tickets:list' %}" class="{% if current == 'list' or current == 'detail' %}active{% endif %}">Ticket</a>
-            <a href="{% url 'tickets:create' %}" class="{% if current == 'create' %}active{% endif %}">Tạo ticket</a>
+            {% if user.role == "customer" %}
+              <a href="{% url 'tickets:create' %}" class="{% if current == 'create' %}active{% endif %}">Tạo ticket</a>
+            {% endif %}
             {% if user.role == "manager" %}
               <a href="{% url 'tickets:stats' %}" class="{% if current == 'stats' %}active{% endif %}">Thống kê</a>
             {% endif %}

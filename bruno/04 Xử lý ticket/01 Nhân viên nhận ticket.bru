@@ -1,0 +1,27 @@
+meta {
+  name: Nhân viên nhận ticket
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/claim/
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{agentToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  bru.setVar("agentId", res.body.assignee);
+}
+
+docs {
+  Lưu id nhân viên (assignee) để quản lý gán ticket ở bước 3.
+}

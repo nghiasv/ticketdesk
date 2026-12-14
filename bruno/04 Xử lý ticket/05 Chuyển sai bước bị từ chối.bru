@@ -1,0 +1,29 @@
+meta {
+  name: Chuyển sai bước bị từ chối
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/transition/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "status": "closed"
+  }
+}
+
+assert {
+  res.status: eq 409
+}
+
+docs {
+  Đang xử lý không được chuyển thẳng sang Đã đóng (invalid_transition).
+}

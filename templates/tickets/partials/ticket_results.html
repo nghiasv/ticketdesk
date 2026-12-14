@@ -1,0 +1,73 @@
+{% load ticket_tags %}
+{# Phần kết quả của trang danh sách. HTMX lọc/tìm/chuyển trang chỉ tải lại phần này. #}
+{% if ticket_list %}
+  <div class="section-title">
+    <h2>{% if is_filtered %}Kết quả lọc{% else %}Ticket gần đây{% endif %}</h2>
+    <span class="muted">{{ page_obj.paginator.count }} ticket</span>
+  </div>
+
+  <ul class="ticket-list">
+    {% for ticket in ticket_list %}
+      <li class="ticket-item {% if ticket.priority == 3 %}prio-high{% elif ticket.priority == 1 %}prio-low{% endif %}">
+        <a href="{% url 'tickets:detail' ticket.pk %}">
+          <span class="ticket-icon">{% include "partials/icon_ticket.html" %}</span>
+          <div class="ticket-main">
+            <div class="ticket-title">{{ ticket.title }}</div>
+            <div class="ticket-meta">
+              <span>{{ ticket.code }}</span>
+              <span>{{ ticket.category }}</span>
+              <span>{{ ticket.created_at|date:"d/m/Y H:i" }}</span>
+              <span>Xử lý: {{ ticket.assignee|display_name|default:"chưa có" }}</span>
+              {% if ticket.is_sla_breached %}<span class="sla-late">Quá hạn SLA</span>{% endif %}
+            </div>
+            {# Màn hình nhỏ: badge chuyển xuống dưới tiêu đề thay vì nằm bên phải #}
+            <div class="ticket-badges">{{ ticket|status_badge }} {{ ticket|priority_badge }}</div>
+          </div>
+          <div class="ticket-side">
+            {{ ticket|status_badge }}
+            {{ ticket|priority_badge }}
+          </div>
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+
+  {% if is_paginated %}
+    {# querystring (Django 5.1+) giữ nguyên bộ lọc hiện tại, chỉ đổi số trang #}
+    <nav class="pagination" aria-label="Phân trang">
+      <span>Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+      <div class="actions">
+        {% if page_obj.has_previous %}
+          <a class="btn btn-outline" href="{% querystring page=page_obj.previous_page_number %}"
+             hx-get="{% querystring page=page_obj.previous_page_number %}" hx-target="#results" hx-push-url="true">‹ Trước</a>
+        {% endif %}
+        {% if page_obj.has_next %}
+          <a class="btn btn-outline" href="{% querystring page=page_obj.next_page_number %}"
+             hx-get="{% querystring page=page_obj.next_page_number %}" hx-target="#results" hx-push-url="true">Sau ›</a>
+        {% endif %}
+      </div>
+    </nav>
+  {% endif %}
+{% elif is_filtered %}
+  <div class="card">
+    <div class="empty">
+      <span class="ticket-icon">{% include "partials/icon_ticket.html" %}</span>
+      <h2>Không có ticket nào khớp bộ lọc</h2>
+      <p>Thử từ khoá khác hoặc bỏ bớt điều kiện lọc.</p>
+      <a class="btn btn-outline" href="{% url 'tickets:list' %}">Xoá bộ lọc</a>
+    </div>
+  </div>
+{% else %}
+  <div class="card">
+    <div class="empty">
+      <span class="ticket-icon">{% include "partials/icon_ticket.html" %}</span>
+      <h2>Chưa có ticket nào</h2>
+      {% if user.role == "customer" %}
+        <p>Gửi yêu cầu hỗ trợ đầu tiên để bắt đầu.</p>
+        <a class="btn btn-primary" href="{% url 'tickets:create' %}">+ Tạo ticket</a>
+      {% else %}
+        <p>Hiện chưa có ticket nào cho bạn.</p>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}

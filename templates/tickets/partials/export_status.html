@@ -1,0 +1,18 @@
+{# Trạng thái xuất Excel. Khi còn "đang tạo", HTMX tự hỏi lại mỗi 2 giây và thay chính khối này. #}
+{% if error %}
+  <span class="export-msg error">{{ error }}</span>
+{% elif job.status == "pending" %}
+  <span class="export-msg"
+        hx-get="{% url 'tickets:export-status' job.pk %}"
+        hx-trigger="load delay:2s"
+        hx-swap="outerHTML">
+    <span class="spinner" aria-hidden="true"></span> Đang tạo báo cáo, bạn có thể tiếp tục làm việc khác…
+  </span>
+{% elif job.status == "success" %}
+  <span class="export-msg ok">
+    Báo cáo đã xong ({{ job.row_count }} ticket).
+    <a class="btn btn-primary btn-sm" href="{% url 'export-download' job.pk %}">Tải về</a>
+  </span>
+{% else %}
+  <span class="export-msg error">Tạo báo cáo thất bại, vui lòng thử lại.</span>
+{% endif %}

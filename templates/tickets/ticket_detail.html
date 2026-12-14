@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% load ticket_tags %}
 
-{% block title %}{{ ticket.title }} — TicketDesk{% endblock %}
+{% block title %}{{ ticket.code }} {{ ticket.title }} — TicketDesk{% endblock %}
 
 {% block content %}
   <a class="back-link" href="{% url 'tickets:list' %}">‹ Về danh sách</a>
@@ -10,60 +11,121 @@
       <h1>{{ ticket.title }}</h1>
       <p class="subtitle">Ticket {{ ticket.code }} · tạo lúc {{ ticket.created_at|date:"d/m/Y H:i" }}</p>
     </div>
-    <div class="actions">
-      <a class="btn btn-outline" href="{% url 'tickets:update' ticket.pk %}">Sửa</a>
-      <a class="btn btn-danger" href="{% url 'tickets:delete' ticket.pk %}">Xoá</a>
-    </div>
+    {% if can_edit or can_delete %}
+      <div class="actions">
+        {% if can_edit %}<a class="btn btn-outline" href="{% url 'tickets:update' ticket.pk %}">Sửa</a>{% endif %}
+        {% if can_delete %}<a class="btn btn-danger" href="{% url 'tickets:delete' ticket.pk %}">Xoá</a>{% endif %}
+      </div>
+    {% endif %}
   </div>
 
   <div class="grid-detail">
-    <section class="card">
-      <div class="card-head">{% include "partials/icon_ticket.html" %} Mô tả vấn đề</div>
-      <div class="card-body">
-        <div class="description">{{ ticket.description|linebreaksbr }}</div>
-      </div>
-    </section>
+    <div class="stack">
+      <section class="card">
+        <div class="card-head">{% include "partials/icon_ticket.html" %} Mô tả vấn đề</div>
+        <div class="card-body">
+          <div class="description">{{ ticket.description|linebreaksbr }}</div>
+        </div>
+      </section>
 
-    <aside class="card">
-      <div class="card-head">Thông tin ticket</div>
-      <div class="card-body">
-        <div class="info-tiles">
-          <div class="info-tile">
-            <div class="label">Trạng thái</div>
-            <span class="badge status-{{ ticket.status }}">{{ ticket.get_status_display }}</span>
-          </div>
-          <div class="info-tile">
-            <div class="label">Ưu tiên</div>
-            <span class="badge prio-{{ ticket.priority }}">{{ ticket.get_priority_display }}</span>
-          </div>
-          <div class="info-tile wide">
-            <div class="label">Danh mục</div>
-            <div class="value">{{ ticket.category }}</div>
-          </div>
-          <div class="info-tile wide">
-            <div class="label">Người tạo</div>
-            <div class="person">
-              <span class="avatar">{{ ticket.created_by.username|first }}</span>
-              <span class="value">{{ ticket.created_by }}</span>
-            </div>
-          </div>
-          <div class="info-tile wide">
-            <div class="label">Người xử lý</div>
-            {% if ticket.assignee %}
-              <div class="person">
-                <span class="avatar">{{ ticket.assignee.username|first }}</span>
-                <span class="value">{{ ticket.assignee }}</span>
-              </div>
-            {% else %}
-              <div class="value muted">Chưa có người nhận</div>
+      <section class="card" id="comments">
+        <div class="card-head">Trao đổi</div>
+        <div class="card-body">
+          {% include "tickets/partials/comments.html" %}
+        </div>
+      </section>
+    </div>
+
+    <aside class="stack">
+      {% if transitions or can_assign or can_claim %}
+        <section class="card">
+          <div class="card-head">Thao tác</div>
+          <div class="card-body action-panel">
+            {% if can_claim %}
+              <form method="post" action="{% url 'tickets:claim' ticket.pk %}">
+                {% csrf_token %}
+                <button class="btn btn-primary btn-block" type="submit">Nhận xử lý ticket này</button>
+              </form>
+            {% endif %}
+
+            {% if can_assign %}
+              <form method="post" action="{% url 'tickets:assign' ticket.pk %}" class="assign-form">
+                {% csrf_token %}
+                <label for="{{ assign_form.assignee.id_for_label }}">
+                  {% if ticket.assignee %}Giao lại cho{% else %}Giao cho{% endif %}
+                </label>
+                <div class="inline-field">
+                  {{ assign_form.assignee }}
+                  <button class="btn btn-primary" type="submit">Giao</button>
+                </div>
+              </form>
+            {% endif %}
+
+            {% for status in transitions %}
+              {% transition_button ticket status %}
+            {% endfor %}
+
+            {% if ticket.status == "resolved" and user.role == "customer" %}
+              <p class="hint">Vấn đề đã được giải quyết? Hãy xác nhận đóng ticket. Nếu chưa, bạn có thể mở lại.</p>
             {% endif %}
           </div>
-          <div class="info-tile wide">
-            <div class="label">Cập nhật lần cuối</div>
-            <div class="value">{{ ticket.updated_at|date:"d/m/Y H:i" }}</div>
+        </section>
+      {% endif %}
+
+      <section class="card">
+        <div class="card-head">Thông tin ticket</div>
+        <div class="card-body">
+          <div class="info-tiles">
+            <div class="info-tile">
+              <div class="label">Trạng thái</div>
+              {{ ticket|status_badge }}
+            </div>
+            <div class="info-tile">
+              <div class="label">Ưu tiên</div>
+              {{ ticket|priority_badge }}
+            </div>
+            <div class="info-tile wide">
+              <div class="label">Danh mục</div>
+              <div class="value">{{ ticket.category }}</div>
+            </div>
+            <div class="info-tile wide">
+              <div class="label">Người tạo</div>
+              <div class="person">
+                <span class="avatar">{{ ticket.created_by.username|first }}</span>
+                <span class="value">{{ ticket.created_by|display_name }}</span>
+              </div>
+            </div>
+            <div class="info-tile wide">
+              <div class="label">Người xử lý</div>
+              {% if ticket.assignee %}
+                <div class="person">
+                  <span class="avatar">{{ ticket.assignee.username|first }}</span>
+                  <span class="value">{{ ticket.assignee|display_name }}</span>
+                </div>
+              {% else %}
+                <div class="value muted">Chưa có người nhận</div>
+              {% endif %}
+            </div>
+            <div class="info-tile wide">
+              <div class="label">Hạn xử lý (SLA)</div>
+              <div class="value {% if ticket.is_sla_breached %}sla-late{% endif %}">
+                {{ ticket.sla_deadline|date:"d/m/Y H:i" }}
+                {% if ticket.is_sla_breached %} · Quá hạn{% endif %}
+              </div>
+            </div>
+            {% if ticket.resolved_at %}
+              <div class="info-tile wide">
+                <div class="label">Xử lý xong lúc</div>
+                <div class="value">{{ ticket.resolved_at|date:"d/m/Y H:i" }}</div>
+              </div>
+            {% endif %}
+            <div class="info-tile wide">
+              <div class="label">Cập nhật lần cuối</div>
+              <div class="value">{{ ticket.updated_at|date:"d/m/Y H:i" }}</div>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
     </aside>
   </div>
 {% endblock %}

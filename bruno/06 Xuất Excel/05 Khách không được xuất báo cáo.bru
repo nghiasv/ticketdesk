@@ -1,0 +1,23 @@
+meta {
+  name: Khách không được xuất báo cáo
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/reports/exports/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {}
+}
+
+assert {
+  res.status: eq 403
+}

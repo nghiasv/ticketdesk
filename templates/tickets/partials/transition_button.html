@@ -1,0 +1,5 @@
+<form method="post" action="{% url 'tickets:transition' ticket.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="status" value="{{ status }}">
+  <button class="btn {{ css }} btn-block" type="submit">{{ label }}</button>
+</form>

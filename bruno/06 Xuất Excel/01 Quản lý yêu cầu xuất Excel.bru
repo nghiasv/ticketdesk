@@ -1,0 +1,34 @@
+meta {
+  name: Quản lý yêu cầu xuất Excel
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/reports/exports/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{managerToken}}
+}
+
+body:json {
+  {
+    "status": "in_progress",
+    "sla_breached": true
+  }
+}
+
+assert {
+  res.status: eq 202
+}
+
+script:post-response {
+  bru.setVar("exportId", res.body.id);
+}
+
+docs {
+  Trả 202 ngay, file do Celery worker tạo sau. Cần chạy worker: uv run celery -A config worker -l info
+}

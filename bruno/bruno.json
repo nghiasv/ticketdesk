@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "TicketDesk API",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

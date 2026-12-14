@@ -1,0 +1,25 @@
+meta {
+  name: Nhân viên báo đã xử lý
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/transition/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{agentToken}}
+}
+
+body:json {
+  {
+    "status": "resolved"
+  }
+}
+
+assert {
+  res.status: eq 200
+}

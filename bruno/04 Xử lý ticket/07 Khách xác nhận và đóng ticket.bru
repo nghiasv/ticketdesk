@@ -1,0 +1,25 @@
+meta {
+  name: Khách xác nhận và đóng ticket
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/tickets/{{ticketId}}/transition/
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{customerToken}}
+}
+
+body:json {
+  {
+    "status": "closed"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
