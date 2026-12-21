@@ -20,29 +20,26 @@ Dự án capstone của Chương trình thực tập Full-stack Python/Django.
 
 ## Chạy toàn hệ thống bằng Docker
 
-Cần Docker và Docker Compose.
+Cần Docker và Docker Compose (bản 2.24 trở lên). Clone về là chạy được, không phải tạo file cấu hình nào:
 
 ```bash
-cp .env.example .env.docker      # rồi sửa theo hướng dẫn bên dưới
 docker compose up -d --build
 docker compose exec web python manage.py createsuperuser
 ```
 
-Nội dung `.env.docker` (trong container, kết nối tới service khác bằng **tên service**, không dùng `localhost`):
+Giá trị mặc định nằm trong [docker/compose.env](docker/compose.env) (được commit, không chứa bí mật thật).
+Muốn đổi giá trị, hoặc khi chạy trên server thật, tạo file `.env.docker` (không commit) chỉ với các biến cần đổi,
+file này ghi đè `docker/compose.env`:
 
 ```
-DJANGO_SETTINGS_MODULE=config.settings.prod
 DJANGO_SECRET_KEY=<chuỗi ngẫu nhiên dài>
-ALLOWED_HOSTS=localhost,127.0.0.1
-SITE_URL=http://localhost:8000
-DATABASE_URL=postgres://ticketdesk:ticketdesk@db:5432/ticketdesk
-CELERY_BROKER_URL=redis://redis:6379/0
-REDIS_CACHE_URL=redis://redis:6379/1
-EMAIL_HOST=mailpit
-EMAIL_PORT=1025
+ALLOWED_HOSTS=ticketdesk.example.com
+SITE_URL=https://ticketdesk.example.com
 ```
 
 Sinh `DJANGO_SECRET_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(50))"`.
+Khoá mẫu trong `docker/compose.env` chỉ dùng được với `localhost`: nếu `ALLOWED_HOSTS` có tên miền thật mà
+vẫn dùng khoá mẫu, Django từ chối khởi động.
 
 | Địa chỉ | Nội dung |
 |---|---|
@@ -101,9 +98,12 @@ Bộ request [Bruno](bruno/README.md) dùng để gọi thử toàn bộ REST AP
 
 1. **Lint**: ruff (lint, format) và mypy.
 2. **Test**: pytest + coverage trên PostgreSQL 16; kiểm tra không thiếu migration.
-3. **Docker**: build image từ `docker/Dockerfile` (chỉ chạy khi 2 bước trên đạt). Khi merge vào
+3. **Compose**: trên máy sạch, không có file `.env`, chạy `docker compose up` rồi gọi thử web, file static, API
+   và một tác vụ nền qua worker.
+4. **Docker**: build image từ `docker/Dockerfile` (chỉ chạy khi lint và test đạt). Khi merge vào
    `develop` hoặc `main`, image được push lên GitHub Container Registry:
    `ghcr.io/nghiasv/ticketdesk:<tên nhánh>` và `ghcr.io/nghiasv/ticketdesk:sha-<commit>`.
+   Khi đẩy tag phiên bản (`v0.10.0`), image có thêm tag `0.10.0`. Cách phát hành xem [CHANGELOG.md](CHANGELOG.md).
 
 ## Cấu trúc thư mục
 

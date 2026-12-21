@@ -1,0 +1,61 @@
+# Changelog
+
+Ghi lại các thay đổi đáng chú ý của TicketDesk, theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/).
+Số phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/); số phụ (minor) ứng với tuần của chương trình thực tập.
+
+Phát hành một phiên bản: cập nhật file này và `version` trong `pyproject.toml`, merge vào `main`, rồi gắn tag:
+
+```bash
+git switch main && git pull
+git tag -a v0.10.0 -m "TicketDesk 0.10.0"
+git push origin v0.10.0
+```
+
+CI build và đẩy image `ghcr.io/nghiasv/ticketdesk:0.10.0` lên GitHub Container Registry.
+
+## [0.10.0] - 2026-12-21
+
+### Thêm
+- Dockerfile nhiều stage (builder có uv, runtime không có công cụ build), chạy bằng user không phải root, gom file static lúc build.
+- `docker compose up` chạy toàn hệ thống: web (gunicorn), worker, beat, PostgreSQL, Redis, Mailpit; giá trị mặc định trong `docker/compose.env`, ghi đè bằng `.env.docker`.
+- Settings `prod`: DEBUG tắt, cấu hình lấy từ biến môi trường, WhiteNoise phục vụ file static.
+- GitHub Actions: lint (ruff, mypy), test trên PostgreSQL 16, chạy thử compose trên máy sạch, build và đẩy image lên GHCR.
+- README hướng dẫn chạy bằng Docker, phát triển ở máy và CI.
+
+### Sửa
+- Khai báo phụ thuộc `packaging` mà kombu (Celery + Redis) cần nhưng không tự khai báo.
+- Test tranh chấp nhận ticket tự bỏ qua khi không chạy trên PostgreSQL (SQLite không khoá dòng).
+
+## [0.9.0] - 2026-12-14
+
+### Thêm
+- Giao diện web theo vai trò bằng Django template + HTMX: lọc, tìm kiếm động, bình luận, đổi trạng thái, gán ticket, xuất Excel (#12).
+- Kiểm tra kiểu bằng mypy + django-stubs (#13); pre-commit chạy ruff và mypy; bộ request Bruno cho API (#14, #15).
+
+## [0.8.0] - 2026-12-07
+
+### Thêm
+- Celery + Redis: email thông báo có thử lại, Celery Beat cập nhật quá hạn SLA, cache trang thống kê, xuất báo cáo Excel chạy nền (#11).
+
+## [0.7.0] - 2026-12-02
+
+### Thêm
+- Bộ test pytest + factory_boy cho model, service, API; coverage 92% (#10).
+
+## [0.6.0] - 2026-11-30
+
+### Thêm
+- REST API bằng Django REST Framework: JWT, bộ lọc, phân quyền, gán/nhận/chuyển trạng thái, bình luận, Swagger (#9).
+
+## [0.5.0] - 2026-11-23
+
+### Thêm
+- PostgreSQL, trường theo ERD, dữ liệu mẫu 10.000 ticket, index và constraint, trang thống kê (#7).
+
+### Sửa
+- Lỗi N+1 ở danh sách ticket, trang admin và trang thống kê.
+
+## [0.4.0] - 2026-11-04
+
+### Thêm
+- Phần lõi Django: custom User 3 vai trò, model Category và Ticket, admin, CRUD ticket có phân quyền (#5).
