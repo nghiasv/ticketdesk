@@ -1,0 +1,118 @@
+# TicketDesk
+
+[![CI](https://github.com/nghiasv/ticketdesk/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/nghiasv/ticketdesk/actions/workflows/ci.yml)
+
+Hệ thống tiếp nhận và xử lý yêu cầu hỗ trợ nội bộ: khách hàng tạo ticket, quản lý phân công,
+nhân viên hỗ trợ nhận và xử lý, có hạn xử lý (SLA) theo mức ưu tiên, email thông báo và xuất báo cáo Excel.
+
+Dự án capstone của Chương trình thực tập Full-stack Python/Django.
+
+## Công nghệ
+
+| Thành phần | Công nghệ |
+|---|---|
+| Backend | Python 3.12, Django 6.1, Django REST Framework, SimpleJWT, django-filter, drf-spectacular |
+| Giao diện | Django template + HTMX |
+| Cơ sở dữ liệu | PostgreSQL 16 |
+| Tác vụ nền | Celery 5 + Redis 7 (email, cập nhật quá hạn SLA, xuất Excel) |
+| Chạy, đóng gói | uv, Docker, Docker Compose, gunicorn, WhiteNoise |
+| Chất lượng | pytest, factory_boy, ruff, mypy, pre-commit, GitHub Actions |
+
+## Chạy toàn hệ thống bằng Docker
+
+Cần Docker và Docker Compose.
+
+```bash
+cp .env.example .env.docker      # rồi sửa theo hướng dẫn bên dưới
+docker compose up -d --build
+docker compose exec web python manage.py createsuperuser
+```
+
+Nội dung `.env.docker` (trong container, kết nối tới service khác bằng **tên service**, không dùng `localhost`):
+
+```
+DJANGO_SETTINGS_MODULE=config.settings.prod
+DJANGO_SECRET_KEY=<chuỗi ngẫu nhiên dài>
+ALLOWED_HOSTS=localhost,127.0.0.1
+SITE_URL=http://localhost:8000
+DATABASE_URL=postgres://ticketdesk:ticketdesk@db:5432/ticketdesk
+CELERY_BROKER_URL=redis://redis:6379/0
+REDIS_CACHE_URL=redis://redis:6379/1
+EMAIL_HOST=mailpit
+EMAIL_PORT=1025
+```
+
+Sinh `DJANGO_SECRET_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(50))"`.
+
+| Địa chỉ | Nội dung |
+|---|---|
+| http://localhost:8000 | Giao diện web |
+| http://localhost:8000/api/docs/ | Tài liệu API (Swagger UI) |
+| http://localhost:8000/admin/ | Trang quản trị |
+| http://localhost:8025 | Mailpit: xem email hệ thống gửi |
+
+Các container:
+
+| Service | Vai trò |
+|---|---|
+| `web` | Django chạy bằng gunicorn; tự chạy `migrate` và `collectstatic` khi khởi động |
+| `worker` | Celery worker: gửi email, tạo file Excel |
+| `beat` | Celery Beat: cập nhật ticket quá hạn SLA mỗi 15 phút, dọn file Excel hết hạn mỗi giờ |
+| `db`, `redis`, `mailpit` | PostgreSQL, Redis, hộp thư thử nghiệm |
+
+`web`, `worker`, `beat` dùng chung một image build từ [docker/Dockerfile](docker/Dockerfile).
+Dữ liệu nằm trong volume `pgdata` (database) và `media` (file Excel), không mất khi xoá container.
+
+Lệnh thường dùng:
+
+```bash
+docker compose logs -f web worker     # xem log
+docker compose down                   # dừng (giữ dữ liệu)
+docker compose up -d --build          # build lại sau khi sửa code
+```
+
+## Phát triển ở máy (không đóng gói Django)
+
+```bash
+uv sync                                   # cài thư viện, gồm nhóm dev
+cp .env.example .env                      # DATABASE_URL trỏ localhost
+docker compose up -d db redis mailpit     # chỉ chạy các dịch vụ phụ trợ
+uv run python manage.py migrate
+uv run python manage.py seed_tickets --seed 2026   # 10.000 ticket mẫu (tuỳ chọn)
+uv run python manage.py runserver
+uv run celery -A config worker -l info    # terminal khác
+uv run celery -A config beat -l info      # terminal khác
+uv run pre-commit install                 # chạy ruff, mypy trước mỗi commit
+```
+
+## Kiểm thử và kiểm tra chất lượng
+
+```bash
+uv run pytest --cov       # cần PostgreSQL đang chạy
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+```
+
+Bộ request [Bruno](bruno/README.md) dùng để gọi thử toàn bộ REST API.
+
+## CI/CD
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) chạy trên mỗi pull request và mỗi lần push vào `develop`, `main`:
+
+1. **Lint**: ruff (lint, format) và mypy.
+2. **Test**: pytest + coverage trên PostgreSQL 16; kiểm tra không thiếu migration.
+3. **Docker**: build image từ `docker/Dockerfile` (chỉ chạy khi 2 bước trên đạt). Khi merge vào
+   `develop` hoặc `main`, image được push lên GitHub Container Registry:
+   `ghcr.io/nghiasv/ticketdesk:<tên nhánh>` và `ghcr.io/nghiasv/ticketdesk:sha-<commit>`.
+
+## Cấu trúc thư mục
+
+```
+config/            settings (base, dev, test, prod), urls, celery
+apps/accounts/     User có vai trò: khách hàng, nhân viên, quản lý
+apps/tickets/      model, services (nghiệp vụ), views (web + HTMX), api/, tasks (Celery), tests/
+templates/ static/ giao diện
+docker/            Dockerfile
+bruno/             bộ request gọi thử API
+docs/              tài liệu yêu cầu, đặc tả API, ADR
+```
