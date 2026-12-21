@@ -25,5 +25,32 @@ services:
       - "1025:1025"   # port SMTP
       - "8025:8025"   # UI web
 
+  web:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: .env.docker
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3"
+    ports: ["8000:8000"]
+    volumes: [media:/app/media]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  worker:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: .env.docker
+    command: celery -A config worker -l info
+    volumes: [media:/app/media]   # chung volume với web: worker ghi file Excel, web đọc để tải về
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+      mailpit: { condition: service_started }
+
+  beat:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: .env.docker
+    command: celery -A config beat -l info -s /tmp/celerybeat-schedule
+    depends_on: [redis]
+
 volumes:
   pgdata:
+  media:

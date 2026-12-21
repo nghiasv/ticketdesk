@@ -1,0 +1,17 @@
+.git
+.venv
+.env
+.env.docker
+*.sqlite3
+media/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+docs/baocao/
+.coverage
+.ruff_cache/
+.vscode/
+celerybeat-schedule*
+docs/
+bruno/
+.claude
