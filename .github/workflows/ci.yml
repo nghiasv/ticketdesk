@@ -1,7 +1,9 @@
 # CI cho TicketDesk: chạy trên mỗi pull request và mỗi lần push vào develop/main.
 #   lint   : ruff (lint + format) và mypy
 #   test   : pytest + coverage trên PostgreSQL 16 thật (test tranh chấp cần Postgres)
+#   compose: máy sạch (không có .env) chạy `docker compose up` phải lên được cả hệ thống
 #   docker : build image từ docker/Dockerfile; push lên GHCR khi merge vào develop/main
+#            hoặc khi đẩy tag phiên bản (v0.10.0 -> image tag 0.10.0)
 name: CI
 
 on:
@@ -9,6 +11,7 @@ on:
     branches: [develop, main]
   push:
     branches: [develop, main]
+    tags: ["v*"]
 
 # Push commit mới lên cùng nhánh thì huỷ lần chạy cũ, đỡ tốn thời gian
 concurrency:
@@ -78,6 +81,43 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  compose:
+    name: docker compose up trên máy sạch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Khởi động toàn hệ thống (không tạo file .env nào)
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Kiểm tra web, static và API
+        run: |
+          set -e
+          check() { code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8000$1"); echo "$1 -> $code"; [ "$code" = "$2" ]; }
+          check /accounts/login/ 200
+          check /api/schema/ 200
+          check /api/tickets/ 401
+          css=$(curl -s http://localhost:8000/accounts/login/ | grep -o '/static/css/style\.[0-9a-f]*\.css' | head -1)
+          check "$css" 200
+      - name: Kiểm tra worker xử lý tác vụ nền (xuất Excel qua volume chung)
+        run: |
+          docker compose exec -T web python manage.py shell -c "
+          import time
+          from apps.accounts.models import User
+          from apps.tickets.services import start_export
+          m = User.objects.create_user('ci_manager', 'ci@example.com', 'ci-pass-123', role='manager')
+          job = start_export(m, {})
+          for _ in range(60):
+              time.sleep(1); job.refresh_from_db()
+              if job.status != 'pending': break
+          print('export:', job.status, job.row_count)
+          assert job.status == 'success' and job.file and job.file.storage.exists(job.file.name)
+          "
+      - name: Log khi lỗi
+        if: failure()
+        run: docker compose ps -a && docker compose logs --tail 100
+      - name: Dọn dẹp
+        if: always()
+        run: docker compose down -v
+
   docker:
     name: Build Docker image
     needs: [lint, test]
@@ -102,6 +142,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=ref,event=branch
+            type=semver,pattern={{version}}
             type=sha,prefix=sha-
       - name: Build (PR) / build và push (develop, main)
         uses: docker/build-push-action@v6
