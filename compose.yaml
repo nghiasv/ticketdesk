@@ -41,8 +41,8 @@ services:
     ports: ["8000:8000"]
     volumes: [media:/app/media]
     healthcheck:
-      # image slim không có curl: dùng Python gọi thử trang đăng nhập
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/accounts/login/')"]
+      # image slim không có curl: dùng Python gọi /healthz/ (kiểm tra cả database và Redis)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz/')"]
       interval: 10s
       timeout: 5s
       retries: 12

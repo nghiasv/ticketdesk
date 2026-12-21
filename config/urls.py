@@ -23,6 +23,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from apps.core.views import healthz
 from apps.tickets.api.views import CategoryViewSet, ExportJobViewSet, TicketViewset
 
 router = DefaultRouter()
@@ -32,6 +33,7 @@ router.register("reports/exports", ExportJobViewSet, basename="export")
 
 urlpatterns = [
     path("", RedirectView.as_view(pattern_name="tickets:list")),
+    path("healthz/", healthz, name="healthz"),
     path("admin/", admin.site.urls),
     path("tickets/", include("apps.tickets.urls")),
     path("accounts/", include("django.contrib.auth.urls")),
