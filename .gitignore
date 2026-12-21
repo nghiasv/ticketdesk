@@ -36,3 +36,8 @@ celerybeat-schedule*
 
 # Tệp tải lên / báo cáo sinh ra khi chạy
 /media/
+staticfiles/
+.env.prod
+.deployed_tag
+.previous_tag
+backups/

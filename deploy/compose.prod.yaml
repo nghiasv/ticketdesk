@@ -1,0 +1,86 @@
+# Chạy TicketDesk trên VPS. Khác compose.yaml (dùng ở máy local):
+#   - lấy image đã build sẵn trên GHCR theo tag (IMAGE_TAG), không build trên server
+#   - Gunicorn chỉ mở cổng 8000 trên 127.0.0.1, Nginx trên máy host đứng trước
+#   - db, redis không mở cổng ra ngoài; không có Mailpit (dùng SMTP thật)
+#   - tự khởi động lại khi container chết hoặc VPS reboot; giới hạn dung lượng log
+#   - migrate chạy riêng trong scripts/deploy.sh, không chạy mỗi lần web khởi động
+#
+# Không gọi trực tiếp: dùng scripts/deploy.sh, scripts/backup.sh... (scripts/_compose.sh
+# điền IMAGE_TAG và file .env.prod).
+name: ticketdesk-prod   # khác tên project của compose.yaml local để không dùng chung volume
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }   # tối đa 50 MB log mỗi container
+
+x-app: &app
+  image: ghcr.io/nghiasv/ticketdesk:${IMAGE_TAG:?Thiếu IMAGE_TAG, hãy chạy qua scripts/deploy.sh}
+  restart: unless-stopped
+  logging: *logging
+  env_file: [../.env.prod]     # bí mật của server, không commit (mẫu: deploy/env.prod.example)
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings.prod
+    DATABASE_URL: postgres://ticketdesk:${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong .env.prod}@db:5432/ticketdesk
+    CELERY_BROKER_URL: redis://redis:6379/0
+    REDIS_CACHE_URL: redis://redis:6379/1
+    APP_VERSION: ${IMAGE_TAG}  # Sentry gắn lỗi với phiên bản đang chạy
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: ticketdesk
+      POSTGRES_USER: ticketdesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketdesk"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  web:
+    <<: *app
+    command: >-
+      gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
+      --timeout 60 --access-logfile -
+    ports: ["127.0.0.1:8000:8000"]   # chỉ Nginx trên cùng máy gọi được
+    volumes: [media:/app/media]
+    healthcheck:
+      # Gọi /healthz/ với Host là tên miền đầu tiên trong ALLOWED_HOSTS (Django chặn Host lạ)
+      test: ["CMD", "python", "-c", "import os, urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/healthz/', headers={'Host': os.environ['ALLOWED_HOSTS'].split(',')[0]}), timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    command: celery -A config worker -l info --concurrency 2
+    volumes: [media:/app/media]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  beat:
+    <<: *app
+    command: celery -A config beat -l info -s /tmp/celerybeat-schedule
+    depends_on:
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  media:

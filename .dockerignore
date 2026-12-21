@@ -15,3 +15,10 @@ celerybeat-schedule*
 docs/
 bruno/
 .claude
+.env.prod
+.deployed_tag
+.previous_tag
+backups/
+staticfiles/
+deploy/
+scripts/
