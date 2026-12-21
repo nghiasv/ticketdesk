@@ -1,0 +1,115 @@
+# CI cho TicketDesk: chạy trên mỗi pull request và mỗi lần push vào develop/main.
+#   lint   : ruff (lint + format) và mypy
+#   test   : pytest + coverage trên PostgreSQL 16 thật (test tranh chấp cần Postgres)
+#   docker : build image từ docker/Dockerfile; push lên GHCR khi merge vào develop/main
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+# Push commit mới lên cùng nhánh thì huỷ lần chạy cũ, đỡ tốn thời gian
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (ruff, mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cài thư viện
+        run: uv sync --frozen
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy
+
+  test:
+    name: Test (pytest + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ticketdesk
+          POSTGRES_USER: ticketdesk
+          POSTGRES_PASSWORD: ticketdesk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ticketdesk"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # settings đọc các biến này lúc khởi động; test.py tự ghi đè SECRET_KEY,
+      # cache (bộ nhớ) và chạy Celery đồng bộ nên không cần Redis thật
+      DATABASE_URL: postgres://ticketdesk:ticketdesk@localhost:5432/ticketdesk
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-used-for-anything
+      SITE_URL: http://localhost:8000
+      CELERY_BROKER_URL: memory://
+      REDIS_CACHE_URL: redis://localhost:6379/1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Cài thư viện
+        run: uv sync --frozen
+      - name: Kiểm tra migration đã đủ
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.settings.test
+      - name: pytest
+        run: uv run pytest --create-db --cov --cov-report=term --cov-report=xml
+      - name: Lưu báo cáo coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+  docker:
+    name: Build Docker image
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push image lên GitHub Container Registry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Đăng nhập GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Đặt tag cho image
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+      - name: Build (PR) / build và push (develop, main)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
