@@ -3,7 +3,7 @@
 import threading
 
 import pytest
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 
 from apps.tickets.models import Ticket
 from apps.tickets.services import (
@@ -108,6 +108,10 @@ def test_us07_khach_hang_khong_nhan_duoc_ticket(customer):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.skipif(
+    connection.vendor != "postgresql",
+    reason="SQLite không có SELECT ... FOR UPDATE nên không kiểm tra được tranh chấp",
+)
 def test_us07_hai_nhan_vien_cung_nhan_mot_luc():
     """Kịch bản 2: hai request đến cùng lúc, chỉ một người nhận được.
 

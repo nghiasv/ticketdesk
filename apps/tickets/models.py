@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import models
@@ -107,7 +107,7 @@ class Ticket(models.Model):
         return f"{self.code} {self.title}" if self.pk else self.title
 
     @property
-    def sla_deadline(self):
+    def sla_deadline(self) -> datetime:
         return self.created_at + timedelta(hours=self.SLA_HOURS[self.priority])
 
 

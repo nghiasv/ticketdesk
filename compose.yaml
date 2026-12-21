@@ -1,3 +1,12 @@
+# Phần chung của web, worker, beat: cùng một image build từ docker/Dockerfile
+x-app: &app
+  build: { context: ., dockerfile: docker/Dockerfile }
+  image: ticketdesk:local
+  env_file:
+    - path: docker/compose.env    # giá trị mặc định, được commit
+    - path: .env.docker           # tuỳ chọn: ghi đè giá trị (bí mật thật), không commit
+      required: false
+
 services:
   db:
     image: postgres:16
@@ -25,5 +34,39 @@ services:
       - "1025:1025"   # port SMTP
       - "8025:8025"   # UI web
 
+  web:
+    <<: *app
+    # collectstatic đã chạy lúc build image; khi khởi động chỉ cần migrate
+    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 -w 3"
+    ports: ["8000:8000"]
+    volumes: [media:/app/media]
+    healthcheck:
+      # image slim không có curl: dùng Python gọi /healthz/ (kiểm tra cả database và Redis)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz/')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  worker:
+    <<: *app
+    command: celery -A config worker -l info
+    volumes: [media:/app/media]   # chung volume với web: worker ghi file Excel, web đọc để tải về
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+      mailpit: { condition: service_started }
+
+  beat:
+    <<: *app
+    # -s: file lịch của Beat ghi vào /tmp vì user app không có quyền ghi /app
+    command: celery -A config beat -l info -s /tmp/celerybeat-schedule
+    depends_on:
+      redis: { condition: service_started }
+
 volumes:
   pgdata:
+  media:
