@@ -13,6 +13,21 @@ git push origin v0.10.0
 
 CI build và đẩy image `ghcr.io/nghiasv/ticketdesk:0.10.0` lên GitHub Container Registry.
 
+## [Chưa phát hành] - Tuần 11
+
+### Thêm
+- `GET /healthz/` kiểm tra PostgreSQL và Redis, trả 503 khi một thành phần lỗi; healthcheck của Docker dùng endpoint này.
+- Settings `prod` cho chạy sau Nginx: `SECURE_PROXY_SSL_HEADER`, `CSRF_TRUSTED_ORIGINS`; khi `USE_HTTPS=true` thì chuyển hướng HTTPS, cookie secure, HSTS. `check --deploy` sạch cảnh báo.
+- Sentry (bật khi có `SENTRY_DSN`, không gửi thông tin người dùng); log ra stdout; SMTP có đăng nhập và TLS.
+- `deploy/compose.prod.yaml`, mẫu `.env.prod`, cấu hình Nginx cho VPS.
+- Script `deploy.sh` (backup → migrate → khởi động lại → kiểm tra, tự quay về image cũ khi lỗi), `rollback.sh`, `backup.sh`, `restore.sh`.
+- CI: chạy thử cấu hình production, diễn tập backup → xoá → khôi phục; job deploy qua SSH khi merge vào `main`.
+- Runbook vận hành `docs/runbook.md`.
+
+### Sửa
+- Kiểu trả về của `Ticket.sla_deadline` để tài liệu OpenAPI ghi đúng là ngày giờ.
+- CI không huỷ lần chạy đang dở trên `develop`/`main` (tránh đứt một lần deploy).
+
 ## [0.10.0] - 2026-12-21
 
 ### Thêm

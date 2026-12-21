@@ -104,6 +104,28 @@ Bộ request [Bruno](bruno/README.md) dùng để gọi thử toàn bộ REST AP
    `develop` hoặc `main`, image được push lên GitHub Container Registry:
    `ghcr.io/nghiasv/ticketdesk:<tên nhánh>` và `ghcr.io/nghiasv/ticketdesk:sha-<commit>`.
    Khi đẩy tag phiên bản (`v0.10.0`), image có thêm tag `0.10.0`. Cách phát hành xem [CHANGELOG.md](CHANGELOG.md).
+5. **Deploy**: merge vào `main` thì SSH vào VPS chạy `scripts/deploy.sh sha-<commit>`. Chỉ chạy khi đã bật
+   biến `DEPLOY_ENABLED` và cấu hình các secret `DEPLOY_*` (xem runbook).
+
+Job Compose còn chạy thử cấu hình production ([deploy/compose.prod.yaml](deploy/compose.prod.yaml)): chuyển hướng
+HTTPS, cookie secure, HSTS, chặn Host lạ, không mở cổng Postgres/Redis, `check --deploy` sạch, và diễn tập
+backup → xoá dữ liệu → khôi phục bằng các script trong `scripts/`.
+
+## Deploy lên VPS
+
+Nginx (HTTPS, Let's Encrypt) trên máy host đứng trước Gunicorn trong Docker; image lấy từ GHCR theo tag.
+
+| File | Vai trò |
+|---|---|
+| [deploy/compose.prod.yaml](deploy/compose.prod.yaml) | web, worker, beat, db, redis trên VPS; Gunicorn chỉ mở `127.0.0.1:8000` |
+| [deploy/env.prod.example](deploy/env.prod.example) | mẫu `.env.prod` (bí mật của server, không commit) |
+| [deploy/nginx/ticketdesk.conf](deploy/nginx/ticketdesk.conf) | reverse proxy, giới hạn upload, chặn Host lạ |
+| [scripts/deploy.sh](scripts/deploy.sh), [rollback.sh](scripts/rollback.sh) | deploy một tag (backup → migrate → khởi động lại → kiểm tra `/healthz/`), quay về tag trước |
+| [scripts/backup.sh](scripts/backup.sh), [restore.sh](scripts/restore.sh) | backup PostgreSQL hằng ngày, khôi phục |
+| [docs/runbook.md](docs/runbook.md) | cài VPS, deploy, rollback, log, backup, xử lý sự cố |
+
+`GET /healthz/` trả `{"status": "ok", "database": "ok", "cache": "ok"}` (503 khi Postgres hoặc Redis lỗi), dùng cho
+healthcheck của Docker, script deploy và uptime monitor. Lỗi được gửi lên Sentry khi đặt `SENTRY_DSN`.
 
 ## Cấu trúc thư mục
 
@@ -112,7 +134,10 @@ config/            settings (base, dev, test, prod), urls, celery
 apps/accounts/     User có vai trò: khách hàng, nhân viên, quản lý
 apps/tickets/      model, services (nghiệp vụ), views (web + HTMX), api/, tasks (Celery), tests/
 templates/ static/ giao diện
-docker/            Dockerfile
+apps/core/         /healthz/ (kiểm tra database và Redis)
+docker/            Dockerfile, compose.env (giá trị mặc định cho máy local)
+deploy/            compose.prod.yaml, mẫu .env.prod, cấu hình Nginx cho VPS
+scripts/           deploy, rollback, backup, restore
 bruno/             bộ request gọi thử API
-docs/              tài liệu yêu cầu, đặc tả API, ADR
+docs/              tài liệu yêu cầu, đặc tả API, ADR, runbook vận hành
 ```
