@@ -33,7 +33,7 @@ của 0.9.0 bên dưới. Tag đã push nên giữ nguyên, các phiên bản t�
 - CI: bỏ quyền thực thi của file không phải script (ruff `EXE002` trên máy Linux), thêm hook pre-commit kiểm tra.
 - CI: khai báo biến môi trường cho job lint để mypy (django-stubs) nạp được settings.
 - `beat` đợi PostgreSQL sẵn sàng: Celery kiểm tra model Django (`GeneratedField`) lúc khởi động.
-- CI: nâng `actions/checkout`, `actions/upload-artifact`, `astral-sh/setup-uv` lên bản chạy Node 24.
+- CI: nâng `actions/checkout`, `actions/upload-artifact`, `astral-sh/setup-uv` và các action của Docker lên bản chạy Node 24.
 - Kiểu trả về của `Ticket.sla_deadline` để tài liệu OpenAPI ghi đúng là ngày giờ.
 - CI không huỷ lần chạy đang dở trên `develop`/`main` (tránh đứt một lần deploy).
 
