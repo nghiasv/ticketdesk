@@ -1,20 +1,25 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.accounts.models import User
-from apps.tickets.models import Category, ExportJob, Ticket
+from apps.tickets.attachments import attachment_response
+from apps.tickets.models import Attachment, Category, ExportJob, Ticket
 from apps.tickets.services import (
     InvalidAssigneeError,
     InvalidTransitionError,
     TicketAlreadyClaimedError,
     TicketClosedError,
     TransitionNotAllowedError,
+    add_attachment,
     assign_ticket,
     claim_ticket,
     start_export,
@@ -25,10 +30,13 @@ from .filters import TicketFilter, clean_export_filters
 from .permissions import IsAgent, IsManager, IsStaffOrOwnerReadOnly
 from .serializers import (
     AssignSerializer,
+    AttachmentSerializer,
+    AttachmentUploadSerializer,
     CategorySerializer,
     CommentSerializer,
     ExportJobSerializer,
     ExportRequestSerializer,
+    TicketEventSerializer,
     TicketSerializer,
     TransitionSerializer,
 )
@@ -82,7 +90,9 @@ class TicketViewset(viewsets.ModelViewSet):
         body = AssignSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         try:
-            ticket = assign_ticket(ticket.pk, body.validated_data["assignee"])
+            ticket = assign_ticket(
+                ticket.pk, body.validated_data["assignee"], actor=request.user
+            )
         except TicketClosedError as exc:
             return Response(
                 {"detail": str(exc), "code": "ticket_closed"},
@@ -172,6 +182,74 @@ class TicketViewset(viewsets.ModelViewSet):
             )
         serializer.save(ticket=ticket, author=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses=TicketEventSerializer(many=True))
+    @action(detail=True, methods=["get"], permission_classes=[IsAuthenticated])
+    def history(self, request, pk=None):
+        """Lịch sử hoạt động, mới nhất trước (US10). Không có API sửa/xoá lịch sử."""
+        ticket = self.get_object()  # không xem được ticket thì 404
+        page = self.paginate_queryset(ticket.events.select_related("actor"))
+        return self.get_paginated_response(TicketEventSerializer(page, many=True).data)
+
+    @extend_schema(methods=["GET"], responses=AttachmentSerializer(many=True))
+    @extend_schema(
+        methods=["POST"],
+        request={"multipart/form-data": AttachmentUploadSerializer},
+        responses={201: AttachmentSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get", "post"],
+        permission_classes=[IsAuthenticated],
+        parser_classes=[MultiPartParser],
+    )
+    def attachments(self, request, pk=None):
+        """Danh sách và đính kèm tệp (US11): PNG, JPG, PDF, Word, tối đa 10 MB."""
+        ticket = self.get_object()  # chống IDOR: chỉ người xem được ticket
+        if request.method == "GET":
+            qs = ticket.attachments.select_related("uploaded_by")
+            return Response(
+                AttachmentSerializer(qs, many=True, context={"request": request}).data
+            )
+
+        body = AttachmentUploadSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            attachment = add_attachment(
+                ticket.pk, request.user, body.validated_data["file"]
+            )
+        except TicketClosedError as exc:
+            return Response(
+                {"detail": str(exc), "code": "ticket_closed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except DjangoValidationError as exc:
+            # api-spec 1.2: tệp quá lớn là 413, sai loại tệp là 400
+            too_large = exc.code == "file_too_large"
+            return Response(
+                {"file": exc.messages, "code": exc.code},
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+                if too_large
+                else status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            AttachmentSerializer(attachment, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})
+    @action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[IsAuthenticated],
+        url_path=r"attachments/(?P<attachment_id>\d+)/download",
+        url_name="attachment-download",
+    )
+    def attachment_download(self, request, pk=None, attachment_id=None):
+        # Tệp thuộc ticket người khác -> 404 (US11 kịch bản 4)
+        ticket = self.get_object()
+        attachment = get_object_or_404(Attachment, pk=attachment_id, ticket=ticket)
+        return attachment_response(attachment)
 
 
 class ExportJobViewSet(

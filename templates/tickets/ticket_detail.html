@@ -28,10 +28,68 @@
         </div>
       </section>
 
+      <section class="card" id="attachments">
+        <div class="card-head">Tệp đính kèm</div>
+        <div class="card-body">
+          {% if attachments %}
+            <ul class="file-list">
+              {% for file in attachments %}
+                <li>
+                  <a href="{% url 'tickets:attachment-download' ticket.pk file.pk %}">{{ file.original_name }}</a>
+                  <span class="muted">{{ file.size|filesizeformat }} · {{ file.uploaded_by|display_name|default:"Tài khoản đã xoá" }} · {{ file.created_at|date:"d/m/Y H:i" }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="muted">Chưa có tệp nào.</p>
+          {% endif %}
+          {% if attachment_form %}
+            <form method="post" action="{% url 'tickets:attachment-create' ticket.pk %}" enctype="multipart/form-data" class="upload-form">
+              {% csrf_token %}
+              <label class="sr-only" for="{{ attachment_form.file.id_for_label }}">{{ attachment_form.file.label }}</label>
+              {{ attachment_form.file }}
+              <button class="btn btn-outline" type="submit">Đính kèm</button>
+            </form>
+            <p class="hint">Ảnh PNG, JPG, tệp PDF hoặc Word, tối đa 10 MB.</p>
+          {% endif %}
+        </div>
+      </section>
+
       <section class="card" id="comments">
         <div class="card-head">Trao đổi</div>
         <div class="card-body">
           {% include "tickets/partials/comments.html" %}
+        </div>
+      </section>
+
+      <section class="card" id="history">
+        <div class="card-head">Lịch sử</div>
+        <div class="card-body">
+          {% if events %}
+            <ol class="event-list">
+              {% for event in events %}
+                <li>
+                  <div class="event-meta">
+                    <strong>{{ event.actor|display_name|default:"Hệ thống" }}</strong>
+                    <span>{{ event.get_kind_display|lower }}</span>
+                    <span class="muted">· {{ event.created_at|date:"d/m/Y H:i" }}</span>
+                  </div>
+                  {% if event.changes %}
+                    <ul class="event-changes">
+                      {% for c in event.changes %}
+                        <li>
+                          {{ c.label }}:
+                          {% if c.old %}<span class="muted">{{ c.old }}</span> → {% endif %}<strong>{{ c.new }}</strong>
+                        </li>
+                      {% endfor %}
+                    </ul>
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ol>
+          {% else %}
+            <p class="muted">Chưa có hoạt động nào được ghi lại.</p>
+          {% endif %}
         </div>
       </section>
     </div>

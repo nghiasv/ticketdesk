@@ -3,13 +3,15 @@
 from collections.abc import Callable
 
 from django.core.cache import cache
+from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 
 from apps.accounts.models import User
 
-from .models import ExportJob, Ticket
+from .attachments import validate_attachment
+from .models import Attachment, ExportJob, Ticket, TicketEvent
 from .tasks import export_tickets, send_ticket_email
 
 STATS_KEY = "dashboard:stats"
@@ -20,6 +22,63 @@ def queue_ticket_email(ticket_id: int, kind: str) -> None:
     # Gửi sau khi commit: nếu transaction bị rollback thì không gửi email,
     # và worker chắc chắn đọc được dữ liệu mới. Người dùng không phải chờ gửi mail.
     transaction.on_commit(lambda: send_ticket_email.delay(ticket_id, kind))
+
+
+# ------------------------------------------------------------------ Lịch sử (US10)
+NOBODY = "chưa có"
+FIELD_LABELS = {
+    "status": "Trạng thái",
+    "assignee": "Người xử lý",
+    "title": "Tiêu đề",
+    "description": "Mô tả",
+    "category": "Danh mục",
+    "priority": "Mức ưu tiên",
+}
+
+
+def person(user: User | None) -> str:
+    return (user.get_full_name() or user.username) if user else NOBODY
+
+
+def change(field: str, old: str, new: str) -> dict[str, str]:
+    return {
+        "field": field,
+        "label": FIELD_LABELS.get(field, field),
+        "old": old,
+        "new": new,
+    }
+
+
+def record_event(
+    ticket: Ticket,
+    actor: User | None,
+    kind: str,
+    changes: list[dict[str, str]] | None = None,
+) -> TicketEvent:
+    """Ghi một dòng lịch sử. Gọi trong cùng transaction với thay đổi: thay đổi bị
+    rollback thì lịch sử cũng không được ghi."""
+    return TicketEvent.objects.create(
+        ticket=ticket, actor=actor, kind=kind, changes=changes or []
+    )
+
+
+def describe_update(
+    old: Ticket, new: Ticket, fields: list[str]
+) -> list[dict[str, str]]:
+    """Các trường nội dung khách đã sửa (US10). Mô tả có thể rất dài nên chỉ ghi là đã sửa."""
+    changes = []
+    for field in fields:
+        if field == "description":
+            changes.append(change(field, "", "đã sửa"))
+        elif field == "priority":
+            changes.append(
+                change(field, old.get_priority_display(), new.get_priority_display())
+            )
+        else:
+            changes.append(
+                change(field, str(getattr(old, field)), str(getattr(new, field)))
+            )
+    return changes
 
 
 class TicketClosedError(Exception):
@@ -43,7 +102,7 @@ class TransitionNotAllowedError(Exception):
 
 
 @transaction.atomic
-def assign_ticket(ticket_id: int, agent: User) -> Ticket:
+def assign_ticket(ticket_id: int, agent: User, actor: User | None = None) -> Ticket:
     """Gán ticket cho nhân viên hỗ trợ và chuyển sang Đang xử lý.
 
     select_for_update() khoá dòng ticket tới hết transaction: nếu hai quản lý gán
@@ -57,15 +116,27 @@ def assign_ticket(ticket_id: int, agent: User) -> Ticket:
     if ticket.status == Ticket.Status.CLOSED:
         raise TicketClosedError("Ticket đã đóng")
 
-    previous_assignee_id = ticket.assignee_id
+    previous_assignee, previous_status = ticket.assignee, ticket.status
     ticket.assignee = agent
     if ticket.status == Ticket.Status.NEW:
         ticket.status = Ticket.Status.IN_PROGRESS
     # Chỉ UPDATE đúng các cột này, không ghi đè cột khác mà request khác vừa sửa
     ticket.save(update_fields=["assignee", "status", "updated_at"])
-    if previous_assignee_id != agent.pk:
+
+    changes = []
+    if previous_assignee != agent:
+        changes.append(change("assignee", person(previous_assignee), person(agent)))
+    if previous_status != ticket.status:
+        changes.append(_status_change(previous_status, ticket.status))
+    if changes:  # gán lại đúng người cũ thì không có gì để ghi
+        record_event(ticket, actor, TicketEvent.Kind.ASSIGNED, changes)
+    if previous_assignee != agent:
         queue_ticket_email(ticket.pk, "assigned")  # US12 kịch bản 2
     return ticket
+
+
+def _status_change(old: str, new: str) -> dict[str, str]:
+    return change("status", Ticket.Status(old).label, Ticket.Status(new).label)
 
 
 @transaction.atomic
@@ -82,9 +153,14 @@ def claim_ticket(ticket_id: int, agent: User) -> Ticket:
     if ticket.assignee_id is not None:
         raise TicketAlreadyClaimedError("Ticket đã có người nhận")
 
+    previous_status = ticket.status
     ticket.assignee = agent
     ticket.status = Ticket.Status.IN_PROGRESS
     ticket.save(update_fields=["assignee", "status", "updated_at"])
+    changes = [change("assignee", NOBODY, person(agent))]
+    if previous_status != ticket.status:
+        changes.append(_status_change(previous_status, ticket.status))
+    record_event(ticket, agent, TicketEvent.Kind.CLAIMED, changes)
     return ticket
 
 
@@ -136,6 +212,7 @@ def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
     if not any(check(ticket, user) for check in checks):
         raise TransitionNotAllowedError("Bạn không có quyền thực hiện bước chuyển này")
 
+    previous_status = ticket.status
     ticket.status = new_status
     if new_status == Ticket.Status.RESOLVED:
         # Ghi thời điểm xử lý xong (US08 kịch bản 1)
@@ -150,9 +227,48 @@ def transition_ticket(ticket_id: int, user: User, new_status: str) -> Ticket:
     ticket.save(
         update_fields=["status", "resolved_at", "is_sla_breached", "updated_at"]
     )
+    record_event(
+        ticket,
+        user,
+        TicketEvent.Kind.STATUS_CHANGED,
+        [_status_change(previous_status, new_status)],
+    )
     if new_status == Ticket.Status.RESOLVED:
         queue_ticket_email(ticket.pk, "resolved")  # US12 kịch bản 3
     return ticket
+
+
+# ------------------------------------------------------------------ Đính kèm (US11)
+@transaction.atomic
+def add_attachment(ticket_id: int, user: User, file: UploadedFile) -> Attachment:
+    """Đính kèm tệp vào ticket chưa đóng. Quyền xem ticket do view/API kiểm tra trước."""
+    content_type = validate_attachment(file)  # sai loại / quá lớn: ValidationError
+    ticket = Ticket.objects.select_for_update().get(pk=ticket_id)
+    if ticket.status == Ticket.Status.CLOSED:
+        raise TicketClosedError("Ticket đã đóng, không đính kèm thêm được")
+
+    attachment = Attachment.objects.create(
+        ticket=ticket,
+        uploaded_by=user,
+        file=file,
+        original_name=(file.name or "tep")[:255],
+        size=file.size or 0,
+        content_type=content_type,
+    )
+    record_event(
+        ticket,
+        user,
+        TicketEvent.Kind.ATTACHMENT_ADDED,
+        [
+            {
+                "field": "attachment",
+                "label": "Tệp",
+                "old": "",
+                "new": attachment.original_name,
+            }
+        ],
+    )
+    return attachment
 
 
 # ------------------------------------------------------------------ Xuất Excel (US15)

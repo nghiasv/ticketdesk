@@ -6,6 +6,7 @@ from django import forms
 
 from apps.accounts.models import User
 
+from .attachments import ACCEPT, validate_attachment
 from .models import Category, Comment, Ticket
 
 
@@ -82,3 +83,18 @@ class AssignForm(forms.Form):
         ),
         empty_label="Chọn nhân viên",
     )
+
+
+class AttachmentForm(forms.Form):
+    """Đính kèm tệp (US11). Luật kiểm tra dùng chung với API (attachments.py)."""
+
+    file = forms.FileField(
+        label="Chọn tệp",
+        widget=forms.ClearableFileInput(attrs={"accept": ACCEPT}),
+        error_messages={"required": "Vui lòng chọn tệp."},
+    )
+
+    def clean_file(self):
+        file = self.cleaned_data["file"]
+        validate_attachment(file)
+        return file

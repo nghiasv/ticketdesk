@@ -8,8 +8,8 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .models import Ticket
-from .services import invalidate_stats, queue_ticket_email
+from .models import Ticket, TicketEvent
+from .services import invalidate_stats, queue_ticket_email, record_event
 
 
 @receiver(post_save, sender=Ticket)
@@ -18,6 +18,7 @@ def ticket_saved(sender, instance, created, raw=False, **kwargs):
         return
     transaction.on_commit(invalidate_stats)
     if created:
+        record_event(instance, instance.created_by, TicketEvent.Kind.CREATED)  # US10
         queue_ticket_email(instance.pk, "created")  # US12 kịch bản 1
 
 

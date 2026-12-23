@@ -2,7 +2,14 @@ from django.urls import reverse
 from rest_framework import serializers
 
 from apps.accounts.models import User
-from apps.tickets.models import Category, Comment, ExportJob, Ticket
+from apps.tickets.models import (
+    Attachment,
+    Category,
+    Comment,
+    ExportJob,
+    Ticket,
+    TicketEvent,
+)
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -124,3 +131,52 @@ class ExportJobSerializer(serializers.ModelSerializer):
         url = reverse("export-download", args=[job.pk])
         request = self.context.get("request")
         return request.build_absolute_uri(url) if request else url
+
+
+class TicketEventSerializer(serializers.ModelSerializer):
+    """Một dòng lịch sử hoạt động (US10). Chỉ đọc."""
+
+    actor: "serializers.StringRelatedField[User]" = serializers.StringRelatedField(
+        read_only=True
+    )
+    kind_display = serializers.CharField(source="get_kind_display", read_only=True)
+
+    class Meta:
+        model = TicketEvent
+        fields = ["id", "actor", "kind", "kind_display", "changes", "created_at"]
+        read_only_fields = fields
+
+
+class AttachmentSerializer(serializers.ModelSerializer):
+    """Tệp đính kèm (US11). Không trả đường dẫn thật của tệp, chỉ trả link tải có kiểm tra quyền."""
+
+    uploaded_by: "serializers.StringRelatedField[User]" = (
+        serializers.StringRelatedField(read_only=True)
+    )
+    download_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Attachment
+        fields = [
+            "id",
+            "original_name",
+            "size",
+            "content_type",
+            "uploaded_by",
+            "created_at",
+            "download_url",
+        ]
+        read_only_fields = fields
+
+    def get_download_url(self, attachment) -> str:
+        url = reverse(
+            "ticket-attachment-download", args=[attachment.ticket_id, attachment.pk]
+        )
+        request = self.context.get("request")
+        return request.build_absolute_uri(url) if request else url
+
+
+class AttachmentUploadSerializer(serializers.Serializer):
+    """Body multipart của POST /api/tickets/{id}/attachments/. Kiểm tra thật trong services."""
+
+    file = serializers.FileField()

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.db import models
@@ -143,6 +144,91 @@ class Comment(models.Model):
 
     def __str__(self) -> str:
         return f"Bình luận #{self.pk} của {self.ticket_id}"
+
+
+class ImmutableRecordError(Exception):
+    """Lịch sử hoạt động chỉ được thêm mới, không được sửa hay xoá (US10 kịch bản 3)."""
+
+
+class TicketEvent(models.Model):
+    """Một dòng lịch sử hoạt động của ticket (US10): ai, làm gì, lúc nào, đổi từ gì sang gì.
+
+    Giá trị cũ/mới lưu sẵn dạng chữ để hiển thị (ví dụ tên nhân viên lúc đó), nên
+    lịch sử không đổi theo khi về sau người dùng đổi tên hay bị xoá.
+    """
+
+    class Kind(models.TextChoices):
+        CREATED = "created", "Tạo ticket"
+        UPDATED = "updated", "Sửa nội dung"
+        ASSIGNED = "assigned", "Giao người xử lý"
+        CLAIMED = "claimed", "Nhận xử lý"
+        STATUS_CHANGED = "status_changed", "Đổi trạng thái"
+        ATTACHMENT_ADDED = "attachment_added", "Đính kèm tệp"
+
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="events")
+    # Người thực hiện; để trống nếu tài khoản đã bị xoá (lịch sử vẫn giữ lại)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ticket_events",
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    # [{"field": "status", "label": "Trạng thái", "old": "Mới", "new": "Đang xử lý"}, ...]
+    changes = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]  # mới nhất trước (US10 kịch bản 2)
+        indexes = [
+            models.Index(
+                fields=["ticket", "-created_at"], name="event_ticket_created_idx"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} {self.ticket_id} lúc {self.created_at}"
+
+    def save(self, *args, **kwargs):
+        # Chỉ cho INSERT: bản ghi đã có thì không được ghi đè
+        if self.pk is not None:
+            raise ImmutableRecordError("Không được sửa lịch sử hoạt động")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRecordError("Không được xoá lịch sử hoạt động")
+
+
+def attachment_upload_to(instance: "Attachment", filename: str) -> str:
+    # Lưu bằng tên ngẫu nhiên, giữ đuôi file: không đoán được đường dẫn, không trùng
+    # tên, không dính ký tự lạ trong tên gốc. Tên gốc lưu riêng ở original_name.
+    return f"attachments/{instance.ticket_id}/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+
+
+class Attachment(models.Model):
+    """Tệp đính kèm của ticket (US11). Chỉ tải được qua view có kiểm tra quyền."""
+
+    ticket = models.ForeignKey(
+        Ticket, on_delete=models.CASCADE, related_name="attachments"
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="attachments",
+    )
+    file = models.FileField(upload_to=attachment_upload_to)
+    original_name = models.CharField("Tên tệp", max_length=255)
+    size = models.PositiveIntegerField("Dung lượng (byte)")
+    content_type = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.original_name} ({self.ticket_id})"
 
 
 class ExportJob(models.Model):

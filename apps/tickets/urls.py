@@ -18,4 +18,14 @@ urlpatterns = [
         "<int:pk>/transition/", views.TicketTransitionView.as_view(), name="transition"
     ),
     path("<int:pk>/comments/", views.CommentCreateView.as_view(), name="comment"),
+    path(
+        "<int:pk>/attachments/",
+        views.AttachmentCreateView.as_view(),
+        name="attachment-create",
+    ),
+    path(
+        "<int:pk>/attachments/<int:attachment_id>/",
+        views.AttachmentDownloadView.as_view(),
+        name="attachment-download",
+    ),
 ]

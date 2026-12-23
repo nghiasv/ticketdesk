@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 
-from .models import Category, Comment, ExportJob, Ticket
+from .models import Attachment, Category, Comment, ExportJob, Ticket, TicketEvent
 
 
 @admin.register(Ticket)
@@ -65,3 +65,33 @@ class ExportJobAdmin(admin.ModelAdmin):
     list_filter = ["status"]
     list_select_related = ["created_by"]
     readonly_fields = [f.name for f in ExportJob._meta.fields]
+
+
+@admin.register(TicketEvent)
+class TicketEventAdmin(admin.ModelAdmin):
+    """Lịch sử chỉ để xem: kể cả quản trị viên cũng không thêm, sửa, xoá được (US10)."""
+
+    list_display = ["created_at", "ticket", "actor", "kind"]
+    list_select_related = ["ticket", "actor"]
+    list_filter = ["kind"]
+    search_fields = ["ticket__code", "ticket__title"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Attachment)
+class AttachmentAdmin(admin.ModelAdmin):
+    list_display = ["original_name", "ticket", "uploaded_by", "size", "created_at"]
+    list_select_related = ["ticket", "uploaded_by"]
+    search_fields = ["original_name", "ticket__code"]
+    readonly_fields = [f.name for f in Attachment._meta.fields]
+
+    def has_add_permission(self, request):
+        return False  # đính kèm qua trang ticket để đi qua bước kiểm tra tệp

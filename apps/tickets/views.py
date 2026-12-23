@@ -6,7 +6,8 @@ trạng thái hay người xử lý. Quyền xem ticket lọc trong get_queryset
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
@@ -25,18 +26,22 @@ from django.views.generic import (
 from apps.accounts.models import User
 
 from .api.filters import TicketFilter, clean_export_filters
-from .forms import AssignForm, CommentForm, TicketForm
-from .models import Category, ExportJob, Ticket
+from .attachments import attachment_response
+from .forms import AssignForm, AttachmentForm, CommentForm, TicketForm
+from .models import Attachment, Category, ExportJob, Ticket, TicketEvent
 from .services import (
     InvalidAssigneeError,
     InvalidTransitionError,
     TicketAlreadyClaimedError,
     TicketClosedError,
     TransitionNotAllowedError,
+    add_attachment,
     assign_ticket,
     available_transitions,
     claim_ticket,
     dashboard_stats,
+    describe_update,
+    record_event,
     start_export,
     transition_ticket,
 )
@@ -168,6 +173,12 @@ class TicketDetailView(LoginRequiredMixin, TicketQuerysetMixin, DetailView):
                 initial={"assignee": ticket.assignee_id}
             )
         context.update(comment_context(ticket, user))
+        # US10: ai xem được ticket thì xem được lịch sử; mới nhất trước (Meta.ordering)
+        context["events"] = ticket.events.select_related("actor")
+        # US11
+        context["attachments"] = ticket.attachments.select_related("uploaded_by")
+        if is_open:
+            context["attachment_form"] = AttachmentForm()
         return context
 
 
@@ -218,8 +229,18 @@ class TicketUpdateView(
         return can_edit(self.get_object(), current_user(self.request))
 
     def form_valid(self, form):
+        old = Ticket.objects.get(pk=self.object.pk)  # bản trước khi sửa, để ghi lịch sử
+        with transaction.atomic():
+            response = super().form_valid(form)
+            if form.changed_data:
+                record_event(
+                    self.object,
+                    current_user(self.request),
+                    TicketEvent.Kind.UPDATED,
+                    describe_update(old, self.object, form.changed_data),
+                )
         messages.success(self.request, "Đã lưu thay đổi.")
-        return super().form_valid(form)
+        return response
 
     def get_success_url(self):
         return reverse("tickets:detail", args=[self.object.pk])
@@ -275,7 +296,7 @@ class TicketAssignView(RoleRequiredMixin, TicketActionView):
             messages.error(request, "Vui lòng chọn nhân viên hỗ trợ.")
             return ""
         agent = form.cleaned_data["assignee"]
-        assign_ticket(ticket.pk, agent)
+        assign_ticket(ticket.pk, agent, actor=current_user(request))
         return f"Đã giao {ticket.code} cho {agent.get_full_name() or agent.username}."
 
 
@@ -328,6 +349,43 @@ class CommentCreateView(LoginRequiredMixin, TicketQuerysetMixin, View):
         return HttpResponseRedirect(
             reverse("tickets:detail", args=[ticket.pk]) + "#comments"
         )
+
+
+class AttachmentCreateView(LoginRequiredMixin, TicketQuerysetMixin, View):
+    """Đính kèm tệp vào ticket (US11). Ai xem được ticket chưa đóng thì đính kèm được."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        ticket = get_object_or_404(self.get_queryset(), pk=pk)  # chống IDOR
+        form = AttachmentForm(request.POST, request.FILES)
+        if not form.is_valid():
+            messages.error(request, str(form.errors["file"][0]))
+        else:
+            try:
+                attachment = add_attachment(
+                    ticket.pk, current_user(request), form.cleaned_data["file"]
+                )
+            except TicketClosedError as exc:
+                messages.error(request, str(exc))
+            except (
+                ValidationError
+            ) as exc:  # service kiểm tra lại, phòng gọi từ chỗ khác
+                messages.error(request, exc.messages[0])
+            else:
+                messages.success(request, f"Đã đính kèm {attachment.original_name}.")
+        return HttpResponseRedirect(
+            reverse("tickets:detail", args=[ticket.pk]) + "#attachments"
+        )
+
+
+class AttachmentDownloadView(LoginRequiredMixin, TicketQuerysetMixin, View):
+    """Tải tệp đính kèm. Tệp của ticket không được xem thì 404 (US11 kịch bản 4)."""
+
+    def get(self, request, pk, attachment_id):
+        ticket = get_object_or_404(self.get_queryset(), pk=pk)
+        attachment = get_object_or_404(Attachment, pk=attachment_id, ticket=ticket)
+        return attachment_response(attachment)
 
 
 # ------------------------------------------------------------------ Thống kê, xuất Excel
