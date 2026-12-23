@@ -3,7 +3,7 @@
 #   test   : pytest + coverage trên PostgreSQL 16 thật (test tranh chấp cần Postgres)
 #   compose: máy sạch (không có .env) chạy `docker compose up` phải lên được cả hệ thống
 #            + chạy thử cấu hình production (deploy/compose.prod.yaml, HTTPS sau proxy)
-#            + diễn tập backup -> xoá dữ liệu -> khôi phục bằng scripts/backup.sh, restore.sh
+#            + diễn tập backup -> xoá dữ liệu và tệp đính kèm -> khôi phục bằng scripts/backup.sh, restore.sh
 #   docker : build image từ docker/Dockerfile; push lên GHCR khi merge vào develop/main
 #            hoặc khi đẩy tag phiên bản (v0.10.0 -> image tag 0.10.0)
 #   deploy : merge vào main thì SSH vào VPS chạy scripts/deploy.sh với image vừa push
@@ -187,13 +187,16 @@ jobs:
           source scripts/_compose.sh
           count() { compose exec -T web python manage.py shell -c "from apps.tickets.models import Ticket; print(Ticket.objects.count())" | tail -1; }
           compose exec -T web python manage.py seed_tickets --count 300
+          compose exec -T web sh -c 'mkdir -p /app/media/attachments/1 && echo dien-tap > /app/media/attachments/1/kiem-tra.txt'
           before=$(count); echo "Trước khi backup: $before ticket"
           scripts/backup.sh
           dump=$(ls -t "$BACKUP_DIR"/ticketdesk_*.dump | head -1)
           compose exec -T web python manage.py shell -c "from apps.tickets.models import Ticket; Ticket.objects.all().delete()"
+          compose exec -T web rm -rf /app/media/attachments
           echo "Sau khi xoá: $(count) ticket"; [ "$(count)" = 0 ]
           YES=1 scripts/restore.sh "$dump"
           after=$(count); echo "Sau khi khôi phục: $after ticket"; [ "$after" = "$before" ]
+          [ "$(compose exec -T web cat /app/media/attachments/1/kiem-tra.txt)" = dien-tap ]
           curl -fsS -H "Host: ticketdesk.example.com" http://127.0.0.1:8000/healthz/
       - name: Log production khi lỗi
         # Bỏ qua nếu job hỏng trước khi tạo .env.prod (lỗi ở phần compose local phía trên)
