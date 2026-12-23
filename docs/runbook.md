@@ -190,7 +190,7 @@ Ví dụ: `TD_ENV=local scripts/backup.sh` (file lưu trong `./backups`).
 
 | Ngày | Môi trường | Dữ liệu | Thời gian khôi phục | Kết quả | Người làm |
 |---|---|---|---|---|---|
-| 21/12/2026 | GitHub Actions (job compose, `deploy/compose.prod.yaml`) | 300 ticket | (xem log CI) | Chờ lần chạy CI đầu tiên | Nghĩa |
+| 23/12/2026 | GitHub Actions, máy sạch ([run 51223259945](https://github.com/nghiasv/ticketdesk/actions/runs/51223259945), `deploy/compose.prod.yaml`) | 300 ticket | Cả bước (tạo dữ liệu, backup, xoá, khôi phục) 15 giây | Đạt: số ticket sau khôi phục bằng trước khi xoá; `/healthz/` trả 200 | Nghĩa |
 
 ## 6. Sự cố thường gặp
 
