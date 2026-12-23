@@ -40,7 +40,7 @@ jobs:
       REDIS_CACHE_URL: redis://localhost:6379/1
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2   # setup-uv không có tag rút gọn v10, phải ghi đủ phiên bản
         with:
           enable-cache: true
       - name: Cài thư viện
@@ -79,7 +79,7 @@ jobs:
       REDIS_CACHE_URL: redis://localhost:6379/1
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2   # setup-uv không có tag rút gọn v10, phải ghi đủ phiên bản
         with:
           enable-cache: true
       - name: Cài thư viện
