@@ -12,6 +12,8 @@ repos:
       - id: check-added-large-files
         args: ["--maxkb=1000"]
       - id: detect-private-key
+      - id: check-executables-have-shebangs   # file có quyền thực thi phải có shebang (ruff EXE002 không chạy trên WSL)
+      - id: check-shebang-scripts-are-executable
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.0  # giữ cùng phiên bản ruff trong uv.lock

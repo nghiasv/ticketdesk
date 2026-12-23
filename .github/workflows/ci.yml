@@ -188,7 +188,8 @@ jobs:
           after=$(count); echo "Sau khi khôi phục: $after ticket"; [ "$after" = "$before" ]
           curl -fsS -H "Host: ticketdesk.example.com" http://127.0.0.1:8000/healthz/
       - name: Log production khi lỗi
-        if: failure()
+        # Bỏ qua nếu job hỏng trước khi tạo .env.prod (lỗi ở phần compose local phía trên)
+        if: failure() && hashFiles('.env.prod') != ''
         run: source scripts/_compose.sh && compose ps -a && compose logs --tail 100
       - name: Dọn compose production
         if: always()
