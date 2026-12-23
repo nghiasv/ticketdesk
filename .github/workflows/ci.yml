@@ -1,0 +1,274 @@
+# CI cho TicketDesk: chạy trên mỗi pull request và mỗi lần push vào develop/main.
+#   lint   : ruff (lint + format) và mypy
+#   test   : pytest + coverage trên PostgreSQL 16 thật (test tranh chấp cần Postgres)
+#   compose: máy sạch (không có .env) chạy `docker compose up` phải lên được cả hệ thống
+#            + chạy thử cấu hình production (deploy/compose.prod.yaml, HTTPS sau proxy)
+#            + diễn tập backup -> xoá dữ liệu -> khôi phục bằng scripts/backup.sh, restore.sh
+#   docker : build image từ docker/Dockerfile; push lên GHCR khi merge vào develop/main
+#            hoặc khi đẩy tag phiên bản (v0.10.0 -> image tag 0.10.0)
+#   deploy : merge vào main thì SSH vào VPS chạy scripts/deploy.sh với image vừa push
+#            (chỉ chạy khi đã cấu hình biến DEPLOY_ENABLED=true và các secret DEPLOY_*)
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+    tags: ["v*"]
+
+# Push commit mới lên PR thì huỷ lần chạy cũ cho đỡ tốn thời gian. Không huỷ khi push
+# vào develop/main: huỷ giữa chừng có thể làm đứt một lần deploy đang chạy.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (ruff, mypy)
+    runs-on: ubuntu-latest
+    env:
+      # Plugin django-stubs của mypy nạp settings (config.settings.test) nên cần các biến
+      # mà settings bắt buộc. Chỉ để đọc cấu hình, mypy không kết nối database hay Redis.
+      DATABASE_URL: sqlite:///unused.db
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-used-for-anything
+      SITE_URL: http://localhost:8000
+      CELERY_BROKER_URL: memory://
+      REDIS_CACHE_URL: redis://localhost:6379/1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # setup-uv không có tag rút gọn v10, phải ghi đủ phiên bản
+        with:
+          enable-cache: true
+      - name: Cài thư viện
+        run: uv sync --frozen
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy
+
+  test:
+    name: Test (pytest + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ticketdesk
+          POSTGRES_USER: ticketdesk
+          POSTGRES_PASSWORD: ticketdesk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ticketdesk"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # settings đọc các biến này lúc khởi động; test.py tự ghi đè SECRET_KEY,
+      # cache (bộ nhớ) và chạy Celery đồng bộ nên không cần Redis thật
+      DATABASE_URL: postgres://ticketdesk:ticketdesk@localhost:5432/ticketdesk
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-used-for-anything
+      SITE_URL: http://localhost:8000
+      CELERY_BROKER_URL: memory://
+      REDIS_CACHE_URL: redis://localhost:6379/1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # setup-uv không có tag rút gọn v10, phải ghi đủ phiên bản
+        with:
+          enable-cache: true
+      - name: Cài thư viện
+        run: uv sync --frozen
+      - name: Kiểm tra migration đã đủ
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.settings.test
+      - name: pytest
+        run: uv run pytest --create-db --cov --cov-report=term --cov-report=xml
+      - name: Lưu báo cáo coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.xml
+
+  compose:
+    name: docker compose up trên máy sạch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Khởi động toàn hệ thống (không tạo file .env nào)
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Kiểm tra web, static và API
+        run: |
+          set -e
+          check() { code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8000$1"); echo "$1 -> $code"; [ "$code" = "$2" ]; }
+          check /accounts/login/ 200
+          check /api/schema/ 200
+          check /api/tickets/ 401
+          css=$(curl -s http://localhost:8000/accounts/login/ | grep -o '/static/css/style\.[0-9a-f]*\.css' | head -1)
+          check "$css" 200
+      - name: Kiểm tra worker xử lý tác vụ nền (xuất Excel qua volume chung)
+        run: |
+          docker compose exec -T web python manage.py shell -c "
+          import time
+          from apps.accounts.models import User
+          from apps.tickets.services import start_export
+          m = User.objects.create_user('ci_manager', 'ci@example.com', 'ci-pass-123', role='manager')
+          job = start_export(m, {})
+          for _ in range(60):
+              time.sleep(1); job.refresh_from_db()
+              if job.status != 'pending': break
+          print('export:', job.status, job.row_count)
+          assert job.status == 'success' and job.file and job.file.storage.exists(job.file.name)
+          "
+      - name: Log khi lỗi
+        if: failure()
+        run: docker compose ps -a && docker compose logs --tail 100
+      - name: Dọn compose local
+        if: always()
+        run: docker compose down -v
+
+      # ---- Cấu hình production: dùng chính image vừa build, giả lập .env.prod của VPS
+      - name: Khởi động deploy/compose.prod.yaml như trên VPS
+        env:
+          IMAGE_TAG: ci
+        run: |
+          docker tag ticketdesk:local "ghcr.io/nghiasv/ticketdesk:$IMAGE_TAG"
+          {
+            echo "DJANGO_SECRET_KEY=$(openssl rand -hex 32)"
+            echo "ALLOWED_HOSTS=ticketdesk.example.com"
+            echo "CSRF_TRUSTED_ORIGINS=https://ticketdesk.example.com"
+            echo "SITE_URL=https://ticketdesk.example.com"
+            echo "USE_HTTPS=true"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "EMAIL_HOST=localhost"
+          } > .env.prod
+          echo "$IMAGE_TAG" > .deployed_tag
+          source scripts/_compose.sh
+          compose up -d --wait db redis
+          compose run --rm --no-deps web python manage.py migrate --noinput
+          compose up -d --wait --wait-timeout 300
+          compose ps
+      - name: Kiểm tra bảo mật production (HTTPS, Host, cổng, check --deploy)
+        run: |
+          set -e
+          source scripts/_compose.sh
+          H="Host: ticketdesk.example.com"
+          code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+          echo "healthz: $(curl -fsS -H "$H" http://127.0.0.1:8000/healthz/)"
+          # http thường bị chuyển sang https
+          loc=$(curl -s -o /dev/null -w "%{redirect_url}" -H "$H" http://127.0.0.1:8000/accounts/login/)
+          echo "http -> $loc"; [ "$loc" = "https://ticketdesk.example.com/accounts/login/" ]
+          # qua Nginx (X-Forwarded-Proto: https) thì trả 200, có HSTS và cookie Secure
+          headers=$(curl -s -D - -o /dev/null -H "$H" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/accounts/login/)
+          echo "$headers" | grep -i "^HTTP/1.1 200"
+          echo "$headers" | grep -i "^strict-transport-security: max-age=3600"
+          echo "$headers" | grep -i "^set-cookie: csrftoken=.*; secure"
+          # Host lạ bị Django từ chối
+          c=$(code -H "Host: evil.example" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/accounts/login/); echo "Host lạ -> $c"; [ "$c" = 400 ]
+          # trang lỗi không lộ thông tin debug
+          c=$(code -H "$H" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/khong-ton-tai/); echo "404 -> $c"; [ "$c" = 404 ]
+          if curl -s -H "$H" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/khong-ton-tai/ | grep -qi "DEBUG = True"; then echo "Trang lỗi lộ thông tin debug"; exit 1; fi
+          # Postgres, Redis không mở ra ngoài; Gunicorn chỉ mở trên 127.0.0.1
+          for port in 5432 6379; do
+            if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then echo "Cổng $port đang mở ra ngoài"; exit 1; fi
+            echo "Cổng $port đóng"
+          done
+          docker port ticketdesk-prod-web-1 | tee /dev/stderr | grep -qx "8000/tcp -> 127.0.0.1:8000"
+          compose exec -T web python manage.py check --deploy --fail-level WARNING
+      - name: Diễn tập backup -> xoá dữ liệu -> khôi phục
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/backup
+        run: |
+          set -e
+          source scripts/_compose.sh
+          count() { compose exec -T web python manage.py shell -c "from apps.tickets.models import Ticket; print(Ticket.objects.count())" | tail -1; }
+          compose exec -T web python manage.py seed_tickets --count 300
+          before=$(count); echo "Trước khi backup: $before ticket"
+          scripts/backup.sh
+          dump=$(ls -t "$BACKUP_DIR"/ticketdesk_*.dump | head -1)
+          compose exec -T web python manage.py shell -c "from apps.tickets.models import Ticket; Ticket.objects.all().delete()"
+          echo "Sau khi xoá: $(count) ticket"; [ "$(count)" = 0 ]
+          YES=1 scripts/restore.sh "$dump"
+          after=$(count); echo "Sau khi khôi phục: $after ticket"; [ "$after" = "$before" ]
+          curl -fsS -H "Host: ticketdesk.example.com" http://127.0.0.1:8000/healthz/
+      - name: Log production khi lỗi
+        # Bỏ qua nếu job hỏng trước khi tạo .env.prod (lỗi ở phần compose local phía trên)
+        if: failure() && hashFiles('.env.prod') != ''
+        run: source scripts/_compose.sh && compose ps -a && compose logs --tail 100
+      - name: Dọn compose production
+        if: always()
+        run: |
+          [ -f .env.prod ] || exit 0
+          source scripts/_compose.sh && compose down -v
+
+  docker:
+    name: Build Docker image
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push image lên GitHub Container Registry
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Đăng nhập GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Đặt tag cho image
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+      - name: Build (PR) / build và push (develop, main)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy lên VPS
+    needs: docker
+    # Chỉ chạy khi merge vào main và đã bật biến repo DEPLOY_ENABLED=true
+    # (Settings > Secrets and variables > Actions > Variables)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false   # không bao giờ huỷ một lần deploy đang chạy
+    steps:
+      - name: Cài SSH key của user deploy
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Chạy scripts/deploy.sh trên VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          tag="sha-${GITHUB_SHA::7}"   # trùng tag type=sha của job docker
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /srv/ticketdesk && git fetch --quiet origin main && git checkout --quiet $GITHUB_SHA && scripts/deploy.sh $tag"

@@ -1,6 +1,6 @@
 [project]
 name = "ticketdesk"
-version = "0.1.0"
+version = "0.10.0"
 description = "Add your description here"
 readme = "README.md"
 authors = [
@@ -15,9 +15,14 @@ dependencies = [
     "djangorestframework>=3.18.3",
     "djangorestframework-simplejwt>=5.5.1",
     "drf-spectacular>=0.30.0",
+    "gunicorn>=27.0.1",
     "openpyxl>=3.1.5",
+    # kombu (Celery + Redis) cần packaging nhưng không tự khai báo
+    "packaging>=26.3",
     "psycopg[binary]>=3.3.6",
     "redis>=8.2.0",
+    "sentry-sdk[celery,django]>=3.1.0",
+    "whitenoise>=6.12.0",
 ]
 
 [project.scripts]
