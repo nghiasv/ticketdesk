@@ -30,6 +30,14 @@ jobs:
   lint:
     name: Lint (ruff, mypy)
     runs-on: ubuntu-latest
+    env:
+      # Plugin django-stubs của mypy nạp settings (config.settings.test) nên cần các biến
+      # mà settings bắt buộc. Chỉ để đọc cấu hình, mypy không kết nối database hay Redis.
+      DATABASE_URL: sqlite:///unused.db
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-used-for-anything
+      SITE_URL: http://localhost:8000
+      CELERY_BROKER_URL: memory://
+      REDIS_CACHE_URL: redis://localhost:6379/1
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
