@@ -167,9 +167,12 @@ scripts/restore.sh /srv/backup/ticketdesk/ticketdesk_2026-12-21_020000.dump
 
 - `backup.sh` dùng `pg_dump -Fc`, đọc lại file bằng `pg_restore --list` để chắc file không hỏng,
   xoá bản cũ hơn 14 ngày, và chép ra ngoài VPS nếu đặt `BACKUP_REMOTE`.
-- `restore.sh` hỏi xác nhận, dừng web/worker/beat, khôi phục (`--clean`), rồi bật lại.
-- Không backup volume `media`: chỉ chứa file Excel tạm, tự xoá sau 24 giờ.
-- Bản backup chỉ nằm trên VPS thì mất VPS là mất luôn. Cần đặt `BACKUP_REMOTE` hoặc tải về định kỳ: `scp deploy@<IP>:/srv/backup/ticketdesk/*.dump .`
+- Mỗi lần backup tạo một cặp file cùng tên: `.dump` (database) và `.media.tar.gz` (thư mục `media/attachments`,
+  tệp khách đính kèm). Không backup `media/exports`: file Excel tạm, tự xoá sau 24 giờ.
+- `restore.sh` hỏi xác nhận, dừng web/worker/beat, khôi phục database (`--clean`), khôi phục tệp đính kèm nếu có
+  file `.media.tar.gz` cạnh file `.dump`, rồi bật lại. Database và tệp phải lấy cùng một lần backup, nếu không
+  sẽ có dòng đính kèm trỏ tới tệp không tồn tại.
+- Bản backup chỉ nằm trên VPS thì mất VPS là mất luôn. Cần đặt `BACKUP_REMOTE` hoặc tải về định kỳ: `scp 'deploy@<IP>:/srv/backup/ticketdesk/ticketdesk_*' .`
 
 ### Diễn tập backup → xoá → khôi phục
 

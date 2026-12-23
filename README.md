@@ -7,6 +7,21 @@ nhân viên hỗ trợ nhận và xử lý, có hạn xử lý (SLA) theo mức 
 
 Dự án capstone của Chương trình thực tập Full-stack Python/Django.
 
+## Tính năng
+
+Đủ 15 user story trong [docs/user-stories.md](docs/user-stories.md), mỗi story có ở cả giao diện web và REST API.
+
+| Nhóm | User story |
+|---|---|
+| Tài khoản | US01 đăng ký, đăng nhập (web và JWT) · US02 quản lý tài khoản, vai trò · US03 hồ sơ, đổi mật khẩu |
+| Ticket | US04 tạo ticket · US05 xem, tìm, lọc · US06 quản lý gán việc · US07 nhân viên tự nhận · US08 chuyển trạng thái theo quy trình |
+| Trao đổi | US09 bình luận và ghi chú nội bộ · US10 lịch sử hoạt động, không sửa xoá được · US11 đính kèm ảnh, PDF, Word (tối đa 10 MB) |
+| Thông báo | US12 email khi tạo, gán, đổi trạng thái, có bình luận mới (gửi nền qua Celery) |
+| Quản lý | US13 thống kê khối lượng công việc · US14 cảnh báo quá hạn SLA · US15 xuất báo cáo Excel chạy nền |
+
+Ba vai trò: **khách hàng** chỉ thấy ticket của mình, **nhân viên** thấy ticket được giao và ticket chưa ai nhận,
+**quản lý** thấy tất cả. Quyền lọc ở `get_queryset` cho cả web và API: mở ticket hay tải tệp của người khác đều nhận 404.
+
 ## Công nghệ
 
 | Thành phần | Công nghệ |
@@ -58,7 +73,7 @@ Các container:
 | `db`, `redis`, `mailpit` | PostgreSQL, Redis, hộp thư thử nghiệm |
 
 `web`, `worker`, `beat` dùng chung một image build từ [docker/Dockerfile](docker/Dockerfile).
-Dữ liệu nằm trong volume `pgdata` (database) và `media` (file Excel), không mất khi xoá container.
+Dữ liệu nằm trong volume `pgdata` (database) và `media` (tệp đính kèm, file Excel), không mất khi xoá container.
 
 Lệnh thường dùng:
 
@@ -75,7 +90,7 @@ uv sync                                   # cài thư viện, gồm nhóm dev
 cp .env.example .env                      # DATABASE_URL trỏ localhost
 docker compose up -d db redis mailpit     # chỉ chạy các dịch vụ phụ trợ
 uv run python manage.py migrate
-uv run python manage.py seed_tickets --seed 2026   # 10.000 ticket mẫu (tuỳ chọn)
+uv run python manage.py seed_tickets --seed 2026   # 10.000 ticket mẫu, tài khoản khach01, nhanvien01... mật khẩu ticketdesk123 (chỉ dev)
 uv run python manage.py runserver
 uv run celery -A config worker -l info    # terminal khác
 uv run celery -A config beat -l info      # terminal khác
@@ -109,7 +124,7 @@ Bộ request [Bruno](bruno/README.md) dùng để gọi thử toàn bộ REST AP
 
 Job Compose còn chạy thử cấu hình production ([deploy/compose.prod.yaml](deploy/compose.prod.yaml)): chuyển hướng
 HTTPS, cookie secure, HSTS, chặn Host lạ, không mở cổng Postgres/Redis, `check --deploy` sạch, và diễn tập
-backup → xoá dữ liệu → khôi phục bằng các script trong `scripts/`.
+backup → xoá dữ liệu và tệp đính kèm → khôi phục bằng các script trong `scripts/`.
 
 ## Deploy lên VPS
 
@@ -121,7 +136,7 @@ Nginx (HTTPS, Let's Encrypt) trên máy host đứng trước Gunicorn trong Doc
 | [deploy/env.prod.example](deploy/env.prod.example) | mẫu `.env.prod` (bí mật của server, không commit) |
 | [deploy/nginx/ticketdesk.conf](deploy/nginx/ticketdesk.conf) | reverse proxy, giới hạn upload, chặn Host lạ |
 | [scripts/deploy.sh](scripts/deploy.sh), [rollback.sh](scripts/rollback.sh) | deploy một tag (backup → migrate → khởi động lại → kiểm tra `/healthz/`), quay về tag trước |
-| [scripts/backup.sh](scripts/backup.sh), [restore.sh](scripts/restore.sh) | backup PostgreSQL hằng ngày, khôi phục |
+| [scripts/backup.sh](scripts/backup.sh), [restore.sh](scripts/restore.sh) | backup PostgreSQL và tệp đính kèm hằng ngày, khôi phục |
 | [docs/runbook.md](docs/runbook.md) | cài VPS, deploy, rollback, log, backup, xử lý sự cố |
 
 `GET /healthz/` trả `{"status": "ok", "database": "ok", "cache": "ok"}` (503 khi Postgres hoặc Redis lỗi), dùng cho

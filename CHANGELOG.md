@@ -16,7 +16,7 @@ CI build và đẩy image `ghcr.io/nghiasv/ticketdesk:0.10.0` lên GitHub Contai
 Tag `v0.1.0` (14/12/2026) được gắn trước khi thống nhất đánh số theo tuần; nó trỏ đúng tới trạng thái
 của 0.9.0 bên dưới. Tag đã push nên giữ nguyên, các phiên bản từ `v0.10.0` đánh số theo tuần.
 
-## [Chưa phát hành] - Tuần 11
+## [Chưa phát hành] - Tuần 11, 12
 
 ### Thêm
 - `GET /healthz/` kiểm tra PostgreSQL và Redis, trả 503 khi một thành phần lỗi; healthcheck của Docker dùng endpoint này.
@@ -26,10 +26,19 @@ của 0.9.0 bên dưới. Tag đã push nên giữ nguyên, các phiên bản t�
 - Script `deploy.sh` (backup → migrate → khởi động lại → kiểm tra, tự quay về image cũ khi lỗi), `rollback.sh`, `backup.sh`, `restore.sh`.
 - CI: chạy thử cấu hình production, diễn tập backup → xoá → khôi phục; job deploy qua SSH khi merge vào `main`.
 - Runbook vận hành `docs/runbook.md`.
+- Lịch sử hoạt động của ticket (US10): ghi tự động khi tạo, sửa, gán, nhận việc, đổi trạng thái, đính kèm tệp; xem ở
+  trang chi tiết và `GET /api/tickets/{id}/history/`, mới nhất trước. Không ai sửa hay xoá được, kể cả trong admin.
+- Đính kèm tệp (US11): PNG, JPG, PDF, Word tối đa 10 MB, kiểm tra cả đuôi tệp lẫn nội dung (tệp `.exe` đổi đuôi
+  vẫn bị chặn). Tệp lưu bằng tên ngẫu nhiên, tải về đúng tên gốc, chỉ người xem được ticket mới tải được.
+  API: `GET`/`POST /api/tickets/{id}/attachments/`, `GET /api/tickets/{id}/attachments/{attachment_id}/download/`.
+- `backup.sh` backup thêm tệp đính kèm (`.media.tar.gz` cạnh file `.dump`), `restore.sh` khôi phục cả hai;
+  diễn tập trong CI kiểm tra lại tệp sau khi khôi phục.
+- README: bảng tính năng theo user story.
 
 - Số worker của Gunicorn và Celery chỉnh được qua `.env.prod` (`GUNICORN_WORKERS`, `CELERY_CONCURRENCY`) cho server ít RAM.
 
 ### Sửa
+- Nginx nhận request tới 12 MB để tệp đính kèm 10 MB cộng phần đầu multipart không bị chặn; Django kiểm tra đúng 10 MB.
 - CI: bỏ quyền thực thi của file không phải script (ruff `EXE002` trên máy Linux), thêm hook pre-commit kiểm tra.
 - CI: khai báo biến môi trường cho job lint để mypy (django-stubs) nạp được settings.
 - `beat` đợi PostgreSQL sẵn sàng: Celery kiểm tra model Django (`GeneratedField`) lúc khởi động.

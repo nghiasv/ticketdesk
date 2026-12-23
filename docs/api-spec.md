@@ -92,9 +92,15 @@ Các field `status`, `assignee`, `created_by`, `code`, `resolved_at`, `is_sla_br
 |---|---|---|---|---|---|
 | GET | `/api/tickets/{id}/comments/` | Danh sách bình luận (Customer không nhận `is_internal=true`) | Theo vai trò | 200 | 404 |
 | POST | `/api/tickets/{id}/comments/` | Thêm bình luận, `is_internal` chỉ Agent/Manager được đặt | Theo vai trò | 201 | 400, 403, 404 |
-| GET | `/api/tickets/{id}/activities/` | Lịch sử, mới nhất trước | Theo vai trò | 200 | 404 |
-| POST | `/api/tickets/{id}/attachments/` | Upload (multipart) | Theo vai trò | 201 | 400, 404, 409, 413 |
-| GET | `/api/attachments/{id}/download/` | Tải tệp, có header `Content-Disposition` | Theo vai trò | 200 | 404 |
+| GET | `/api/tickets/{id}/history/` | Lịch sử hoạt động, mới nhất trước, có phân trang. Không có API sửa/xoá | Theo vai trò | 200 | 404 |
+| GET | `/api/tickets/{id}/attachments/` | Danh sách tệp đính kèm (tên gốc, dung lượng, người tải lên, `download_url`) | Theo vai trò | 200 | 404 |
+| POST | `/api/tickets/{id}/attachments/` | Upload (multipart, field `file`): PNG, JPG, PDF, DOC, DOCX, tối đa 10 MB. Kiểm tra cả đuôi tệp lẫn nội dung | Theo vai trò | 201 | 400 `unsupported_file_type`, 404, 409 `ticket_closed`, 413 `file_too_large` |
+| GET | `/api/tickets/{id}/attachments/{attachment_id}/download/` | Tải tệp, `Content-Disposition: attachment` với tên gốc | Theo vai trò | 200 | 404 |
+
+Mỗi dòng lịch sử có `kind` (`created`, `updated`, `assigned`, `claimed`, `status_changed`,
+`attachment_added`), `actor`, `created_at` và `changes`: danh sách `{field, label, old, new}`.
+Tệp đính kèm nằm trong ticket (`/api/tickets/{id}/attachments/...`) để quyền tải tệp đi theo
+quyền xem ticket, không cần kiểm tra riêng.
 
 ### 3.4 Báo cáo (US13, US15)
 
