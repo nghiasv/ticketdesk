@@ -39,8 +39,8 @@ jobs:
       CELERY_BROKER_URL: memory://
       REDIS_CACHE_URL: redis://localhost:6379/1
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
       - name: Cài thư viện
@@ -78,8 +78,8 @@ jobs:
       CELERY_BROKER_URL: memory://
       REDIS_CACHE_URL: redis://localhost:6379/1
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
       - name: Cài thư viện
@@ -89,7 +89,7 @@ jobs:
       - name: pytest
         run: uv run pytest --create-db --cov --cov-report=term --cov-report=xml
       - name: Lưu báo cáo coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.xml
@@ -98,7 +98,7 @@ jobs:
     name: docker compose up trên máy sạch
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Khởi động toàn hệ thống (không tạo file .env nào)
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Kiểm tra web, static và API
@@ -213,7 +213,7 @@ jobs:
       contents: read
       packages: write   # push image lên GitHub Container Registry
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - name: Đăng nhập GHCR
         if: github.event_name == 'push'

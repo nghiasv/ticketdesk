@@ -51,9 +51,10 @@ services:
 
   web:
     <<: *app
+    # Số worker chỉnh trong .env.prod theo RAM của server (mỗi worker khoảng 100 MB)
     command: >-
-      gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
-      --timeout 60 --access-logfile -
+      gunicorn config.wsgi:application --bind 0.0.0.0:8000
+      --workers ${GUNICORN_WORKERS:-3} --timeout 60 --access-logfile -
     ports: ["127.0.0.1:8000:8000"]   # chỉ Nginx trên cùng máy gọi được
     volumes: [media:/app/media]
     healthcheck:
@@ -69,7 +70,7 @@ services:
 
   worker:
     <<: *app
-    command: celery -A config worker -l info --concurrency 2
+    command: celery -A config worker -l info --concurrency ${CELERY_CONCURRENCY:-2}
     volumes: [media:/app/media]
     depends_on:
       db: { condition: service_healthy }

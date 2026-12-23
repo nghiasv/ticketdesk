@@ -13,6 +13,9 @@ git push origin v0.10.0
 
 CI build và đẩy image `ghcr.io/nghiasv/ticketdesk:0.10.0` lên GitHub Container Registry.
 
+Tag `v0.1.0` (14/12/2026) được gắn trước khi thống nhất đánh số theo tuần; nó trỏ đúng tới trạng thái
+của 0.9.0 bên dưới. Tag đã push nên giữ nguyên, các phiên bản từ `v0.10.0` đánh số theo tuần.
+
 ## [Chưa phát hành] - Tuần 11
 
 ### Thêm
@@ -24,7 +27,13 @@ CI build và đẩy image `ghcr.io/nghiasv/ticketdesk:0.10.0` lên GitHub Contai
 - CI: chạy thử cấu hình production, diễn tập backup → xoá → khôi phục; job deploy qua SSH khi merge vào `main`.
 - Runbook vận hành `docs/runbook.md`.
 
+- Số worker của Gunicorn và Celery chỉnh được qua `.env.prod` (`GUNICORN_WORKERS`, `CELERY_CONCURRENCY`) cho server ít RAM.
+
 ### Sửa
+- CI: bỏ quyền thực thi của file không phải script (ruff `EXE002` trên máy Linux), thêm hook pre-commit kiểm tra.
+- CI: khai báo biến môi trường cho job lint để mypy (django-stubs) nạp được settings.
+- `beat` đợi PostgreSQL sẵn sàng: Celery kiểm tra model Django (`GeneratedField`) lúc khởi động.
+- CI: nâng `actions/checkout`, `actions/upload-artifact`, `astral-sh/setup-uv` lên bản chạy Node 24.
 - Kiểu trả về của `Ticket.sla_deadline` để tài liệu OpenAPI ghi đúng là ngày giờ.
 - CI không huỷ lần chạy đang dở trên `develop`/`main` (tránh đứt một lần deploy).
 
