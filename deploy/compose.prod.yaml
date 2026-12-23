@@ -78,7 +78,8 @@ services:
   beat:
     <<: *app
     command: celery -A config beat -l info -s /tmp/celerybeat-schedule
-    depends_on:
+    depends_on:   # cần db: Celery kiểm tra model Django (GeneratedField) lúc khởi động
+      db: { condition: service_healthy }
       redis: { condition: service_healthy }
 
 volumes:

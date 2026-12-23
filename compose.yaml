@@ -64,7 +64,10 @@ services:
     <<: *app
     # -s: file lịch của Beat ghi vào /tmp vì user app không có quyền ghi /app
     command: celery -A config beat -l info -s /tmp/celerybeat-schedule
+    # Celery chạy kiểm tra model của Django lúc khởi động; GeneratedField cần hỏi
+    # phiên bản PostgreSQL nên beat cũng phải đợi db sẵn sàng như worker
     depends_on:
+      db: { condition: service_healthy }
       redis: { condition: service_started }
 
 volumes:
